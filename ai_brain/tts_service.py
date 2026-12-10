@@ -36,14 +36,14 @@ def cached_speech(role: str, text: str, glitch: bool = False) -> str | None:
     return f"/static/audio/{path.name}" if text and path.is_file() else None
 
 
-def _render(path: Path, voice: str, data: TtsInput) -> bool:
+def _render(path: Path, voice: str, data: TtsInput, timeout_millis: int) -> bool:
     try:
         dashscope.api_key = os.environ["DASHSCOPE_API_KEY"]
         synth = SpeechSynthesizer(
             model=os.getenv("ALIYUN_TTS_MODEL") or "cosyvoice-v2", voice=voice,
             format=AudioFormat.PCM_24000HZ_MONO_16BIT,
         )
-        pcm = synth.call(data.text, timeout_millis=3500)
+        pcm = synth.call(data.text, timeout_millis=timeout_millis)
         if not pcm or len(pcm) % 2:
             return False
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -68,6 +68,10 @@ def _render(path: Path, voice: str, data: TtsInput) -> bool:
 
 
 async def synthesize(data: TtsInput) -> TtsOutput:
+    return await synthesize_audio(data, timeout=3.5)
+
+
+async def synthesize_audio(data: TtsInput, *, timeout: float) -> TtsOutput:
     if not os.getenv("DASHSCOPE_API_KEY"):
         return TtsOutput()
     voice = data.voice or _voice(data.role)
@@ -76,11 +80,11 @@ async def synthesize(data: TtsInput) -> TtsOutput:
     if not cached:
         task = _pending.get(path)
         if task is None:
-            task = asyncio.create_task(asyncio.to_thread(_render, path, voice, data))
+            task = asyncio.create_task(asyncio.to_thread(_render, path, voice, data, round(timeout * 1000)))
             _pending[path] = task
             task.add_done_callback(lambda _: _pending.pop(path, None))
         try:
-            if not await asyncio.wait_for(asyncio.shield(task), timeout=3.5):
+            if not await asyncio.wait_for(asyncio.shield(task), timeout=timeout):
                 return TtsOutput()
         except TimeoutError:
             return TtsOutput()

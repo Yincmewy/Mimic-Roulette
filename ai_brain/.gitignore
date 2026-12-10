@@ -3,3 +3,7 @@
 __pycache__/
 static/audio/*
 !static/audio/.gitkeep
+!static/audio/presets/
+static/audio/presets/*
+!static/audio/presets/*.wav
+!static/audio/presets/audio_presets.json
