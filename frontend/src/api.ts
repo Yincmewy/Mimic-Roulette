@@ -1,8 +1,9 @@
 // ── REST 层：建房 / 查房 / 入座。Mock 模式下走本地模拟，联调时走真实后端。──
 import type { ApiResponse, CreateRoomData, JoinData, RoomInfo } from './types'
 
-export const USE_MOCK = true
-const BASE = '' // 真实后端时填 'https://host' 或代理
+/** VITE_USE_MOCK=false 切真实后端（dev 环境 .env.local 或命令行均可） */
+export const USE_MOCK = (import.meta.env.VITE_USE_MOCK as string | undefined) !== 'false'
+const BASE = '' // 联调走 vite 代理（/api → :8080）；跨域部署时填 'https://host'
 
 /** Mock 房间注册表（与 MockTransport 共享同一房间） */
 export const mockRegistry: Record<
