@@ -20,6 +20,9 @@ public final class ServerEvent {
     public static final String CHAT_BROADCAST = "chat_broadcast";
     public static final String TYPING_CHANGED = "typing_changed";
     public static final String AI_THOUGHT = "ai_thought";
+    public static final String AUDIT_STARTED = "audit_started";
+    public static final String AUDIT_RESULT = "audit_result";
+    public static final String AUDIT_CAPTION = "audit_caption";
     public static final String SEAT_PRESENCE = "seat_presence";
     public static final String GAME_OVER = "game_over";
 

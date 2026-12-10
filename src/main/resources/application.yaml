@@ -3,6 +3,17 @@ spring:
     name: Mimic Roulette
 
 mimic:
+  audit-every-drinks: 2
+  max-audits: 2
+  models:
+    decision:
+      base-url: ${BAILIAN_BASE_URL:}
+      model: decision-model
+      api-key: ${DASHSCOPE_API_KEY:}
+    narrator:
+      base-url: https://api.siliconflow.cn/v1
+      model: deepseek-ai/DeepSeek-V4.1-Flash
+      api-key: ${SILICONFLOW_API_KEY:}
   # 扫码落地页地址，最终二维码内容为 {join-base-url}/{roomId}
   join-base-url: http://localhost:5173/join
   # REST 与 WebSocket 允许的跨域来源

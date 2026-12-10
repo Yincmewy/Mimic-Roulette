@@ -1,7 +1,10 @@
 package com.turing_test.mimic_roulette.service;
 
+import com.turing_test.mimic_roulette.model.Cup;
 import com.turing_test.mimic_roulette.model.Room;
 import com.turing_test.mimic_roulette.model.Seat;
+import com.turing_test.mimic_roulette.protocol.enums.DrinkResult;
+import com.turing_test.mimic_roulette.protocol.enums.GameState;
 import com.turing_test.mimic_roulette.protocol.ws.server.RoomSnapshot;
 import com.turing_test.mimic_roulette.protocol.ws.server.RoomSnapshot.Drinks;
 import com.turing_test.mimic_roulette.protocol.ws.server.RoomSnapshot.GodView;
@@ -19,16 +22,17 @@ import java.util.stream.Collectors;
 public class SnapshotAssembler {
 
     public RoomSnapshot forPlayer(Room room, String token) {
-        YouView you = room.findByToken(token).map(this::you).orElse(null);
-        return base(room, you, null);
+        Seat seat = room.findByToken(token).orElseThrow();
+        List<Seat> visible = room.getState() == GameState.LOBBY ? List.of(seat) : room.getSeats();
+        return base(room, visible, you(room, seat), null);
     }
 
     public RoomSnapshot forScreen(Room room) {
-        return base(room, null, godView(room));
+        return base(room, room.getSeats(), null, godView(room));
     }
 
-    private RoomSnapshot base(Room room, YouView you, GodView godView) {
-        List<SeatView> seats = room.getSeats().stream().map(this::seatView).toList();
+    private RoomSnapshot base(Room room, List<Seat> visible, YouView you, GodView godView) {
+        List<SeatView> seats = visible.stream().map(this::seatView).toList();
         return new RoomSnapshot(
                 room.getRoomId(),
                 room.getState(),
@@ -36,16 +40,21 @@ public class SnapshotAssembler {
                 room.getRound(),
                 room.getCurrentTurnSeat(),
                 drinks(room),
+                room.getState() == GameState.LOBBY ? new RoomSnapshot.Lobby(room.humanJoined(), room.humanSlots()) : null,
                 seats,
-                List.of(), // TODO 最近聊天
+                List.copyOf(room.getRecentChats()),
+                room.getAiCount() == 2 && room.getState() != GameState.LOBBY,
+                room.getAudit(), room.getAuditCaption(), List.copyOf(room.getAuditHistory()),
                 you,
                 godView
         );
     }
 
     private Drinks drinks(Room room) {
-        // TODO 由酒杯队列计算
-        return new Drinks(0, 0, 0, 0, false);
+        int remaining = room.getDrinks().size();
+        int safe = (int) room.getDrinks().stream().filter(cup -> cup.result() == DrinkResult.SAFE).count();
+        boolean doubled = remaining > 0 && room.getDrinks().get(0).doubled();
+        return new Drinks(room.getRoundTotal(), remaining, safe, remaining - safe, doubled);
     }
 
     private SeatView seatView(Seat seat) {
@@ -59,22 +68,22 @@ public class SnapshotAssembler {
                 seat.getItems().size(),
                 seat.isHandcuffed(),
                 seat.getAccuseLeft() == 0,
-                seat.isTyping(),
-                null // TODO 被揭面后公开身份
+                false, // 保留旧版 isTyping 字段
+                seat.getRevealed()
         );
     }
 
-    private YouView you(Seat seat) {
-        // TODO 窥视情报 knowledge
-        return new YouView(seat.getSeatId(), List.copyOf(seat.getItems()), seat.getAccuseLeft(), List.of());
+    private YouView you(Room room, Seat seat) {
+        return new YouView(seat.getSeatId(), List.copyOf(seat.getItems()), seat.getAccuseLeft(),
+                List.copyOf(seat.getKnowledge()), ChatPresets.available(room, seat), room.getAuditVotes().get(seat.getSeatId()));
     }
 
     private GodView godView(Room room) {
         return new GodView(
-                List.of(), // TODO 酒杯队列透视
+                room.getDrinks().stream().map(Cup::result).toList(),
                 room.getSeats().stream().collect(Collectors.toMap(Seat::getSeatId, Seat::getCamp)),
                 room.getSeats().stream().collect(Collectors.toMap(Seat::getSeatId, seat -> List.copyOf(seat.getItems()))),
-                List.of() // TODO AI 内心 OS
+                List.copyOf(room.getCommentary())
         );
     }
 }

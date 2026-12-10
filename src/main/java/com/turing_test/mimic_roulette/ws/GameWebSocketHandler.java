@@ -1,6 +1,5 @@
 package com.turing_test.mimic_roulette.ws;
 
-import com.turing_test.mimic_roulette.client.ClientRegistry;
 import com.turing_test.mimic_roulette.common.BizException;
 import com.turing_test.mimic_roulette.common.ErrorCode;
 import com.turing_test.mimic_roulette.model.ClientIdentity;
@@ -8,12 +7,14 @@ import com.turing_test.mimic_roulette.protocol.ws.ClientEvent;
 import com.turing_test.mimic_roulette.protocol.ws.ClientMessage;
 import com.turing_test.mimic_roulette.protocol.ws.ServerEvent;
 import com.turing_test.mimic_roulette.protocol.ws.ServerMessage;
-import com.turing_test.mimic_roulette.service.GameService;
+import com.turing_test.mimic_roulette.service.RoomManager;
 import com.turing_test.mimic_roulette.ws.router.EventRouter;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.scheduling.TaskScheduler;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.CloseStatus;
+import org.springframework.web.socket.PongMessage;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
 import org.springframework.web.socket.handler.TextWebSocketHandler;
@@ -30,9 +31,9 @@ public class GameWebSocketHandler extends TextWebSocketHandler {
 
     private static final String ATTR_CLIENT = "client";
 
-    private final ClientRegistry clientRegistry;
+    private final TaskScheduler scheduler;
     private final EventRouter eventRouter;
-    private final GameService gameService;
+    private final RoomManager rooms;
     private final JsonMapper jsonMapper;
 
     @Override
@@ -42,10 +43,14 @@ public class GameWebSocketHandler extends TextWebSocketHandler {
             session.close(CloseCodes.INVALID_TOKEN);
             return;
         }
-        WsGameClient client = new WsGameClient(identity, session, jsonMapper);
+        WsGameClient client = new WsGameClient(identity, session, jsonMapper, scheduler);
         session.getAttributes().put(ATTR_CLIENT, client);
-        clientRegistry.register(client).ifPresent(old -> old.close(CloseCodes.KICKED));
-        gameService.onConnected(client);
+        client.received();
+        try {
+            rooms.connect(client).ifPresent(old -> old.close(CloseCodes.KICKED));
+        } catch (BizException e) {
+            client.close(CloseCodes.INVALID_TOKEN);
+        }
     }
 
     @Override
@@ -55,6 +60,7 @@ public class GameWebSocketHandler extends TextWebSocketHandler {
             return;
         }
 
+        client.received();
         ClientMessage request;
         try {
             request = jsonMapper.readValue(message.getPayload(), ClientMessage.class);
@@ -63,16 +69,17 @@ public class GameWebSocketHandler extends TextWebSocketHandler {
             return;
         }
 
+        if (request == null || request.event() == null) {
+            client.deliver(ServerMessage.error(request == null ? null : request.reqId(), ErrorCode.BAD_REQUEST, "缺少事件名"));
+            return;
+        }
         if (ClientEvent.PING.equals(request.event())) {
             client.deliver(ServerMessage.direct(ServerEvent.PONG, null));
             return;
         }
 
         try {
-            eventRouter.dispatch(client.identity(), request);
-            if (request.reqId() != null) {
-                client.deliver(ServerMessage.ack(request.reqId()));
-            }
+            eventRouter.dispatch(client, request);
         } catch (BizException e) {
             client.deliver(ServerMessage.error(request.reqId(), e.getCode(), e.getMessage()));
         } catch (Exception e) {
@@ -84,9 +91,17 @@ public class GameWebSocketHandler extends TextWebSocketHandler {
     @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) {
         WsGameClient client = clientOf(session);
-        // 被顶号的旧连接 unregister 返回 false，不触发下线
-        if (client != null && clientRegistry.unregister(client)) {
-            gameService.onDisconnected(client);
+        if (client != null) {
+            client.stopHeartbeat();
+            rooms.disconnect(client);
+        }
+    }
+
+    @Override
+    protected void handlePongMessage(WebSocketSession session, PongMessage message) {
+        WsGameClient client = clientOf(session);
+        if (client != null) {
+            client.received();
         }
     }
 

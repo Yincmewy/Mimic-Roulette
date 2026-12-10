@@ -2,6 +2,7 @@ package com.turing_test.mimic_roulette.model;
 
 import com.turing_test.mimic_roulette.protocol.enums.Camp;
 import com.turing_test.mimic_roulette.protocol.enums.ItemType;
+import com.turing_test.mimic_roulette.protocol.ws.server.RoomSnapshot.Knowledge;
 import lombok.Getter;
 import lombok.Setter;
 
@@ -26,8 +27,10 @@ public class Seat {
     private int accuseLeft = 1;
     private boolean handcuffed;
     private boolean connected;
-    private boolean typing;
-    // TODO 被揭面后的公开身份、窥视情报（knowledge）
+    private Camp revealed;
+    private final List<Knowledge> knowledge = new ArrayList<>();
+    private final DeadlineTimer lobbyExpiry = new DeadlineTimer();
+    private long lastChatAt;
 
     public Seat(int seatId, String token, String nickname, Camp camp) {
         this.seatId = seatId;

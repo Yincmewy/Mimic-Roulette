@@ -1,11 +1,16 @@
 package com.turing_test.mimic_roulette.ws.router;
 
+import com.turing_test.mimic_roulette.client.ClientRegistry;
+import com.turing_test.mimic_roulette.client.GameClient;
 import com.turing_test.mimic_roulette.common.BizException;
 import com.turing_test.mimic_roulette.common.ErrorCode;
 import com.turing_test.mimic_roulette.model.ClientIdentity;
 import com.turing_test.mimic_roulette.model.ClientRole;
+import com.turing_test.mimic_roulette.model.Room;
 import com.turing_test.mimic_roulette.protocol.ws.ClientEvent;
+import com.turing_test.mimic_roulette.protocol.ws.Audit;
 import com.turing_test.mimic_roulette.protocol.ws.ClientMessage;
+import com.turing_test.mimic_roulette.protocol.ws.ServerMessage;
 import com.turing_test.mimic_roulette.protocol.ws.client.AccuseAiPayload;
 import com.turing_test.mimic_roulette.protocol.ws.client.ChatMessagePayload;
 import com.turing_test.mimic_roulette.protocol.ws.client.EmptyPayload;
@@ -15,9 +20,12 @@ import com.turing_test.mimic_roulette.protocol.ws.client.PlayerActionPayload;
 import com.turing_test.mimic_roulette.protocol.ws.client.TypingPayload;
 import com.turing_test.mimic_roulette.protocol.ws.client.UseItemPayload;
 import com.turing_test.mimic_roulette.service.GameService;
+import com.turing_test.mimic_roulette.service.RoomManager;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.Validator;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
+import org.springframework.web.socket.CloseStatus;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -31,6 +39,7 @@ import java.util.Set;
  * <p>
  * 真人与 AI Agent 的动作都经过这里，保证校验一致。
  */
+@Slf4j
 @Component
 public class EventRouter {
 
@@ -38,7 +47,13 @@ public class EventRouter {
     private final Validator validator;
     private final Map<String, Route<?>> routes = new HashMap<>();
 
-    public EventRouter(JsonMapper jsonMapper, Validator validator, GameService gameService) {
+    private final RoomManager rooms;
+    private final ClientRegistry clients;
+
+    public EventRouter(JsonMapper jsonMapper, Validator validator, GameService gameService,
+                       RoomManager rooms, ClientRegistry clients) {
+        this.rooms = rooms;
+        this.clients = clients;
         this.jsonMapper = jsonMapper;
         this.validator = validator;
 
@@ -52,17 +67,32 @@ public class EventRouter {
         route(ClientEvent.CHAT_MESSAGE, ClientRole.PLAYER, ChatMessagePayload.class, gameService::chat);
         route(ClientEvent.TYPING, ClientRole.PLAYER, TypingPayload.class, gameService::typing);
         route(ClientEvent.ACCUSE_AI, ClientRole.PLAYER, AccuseAiPayload.class, gameService::accuseAi);
+        route(ClientEvent.AUDIT_VOTE, ClientRole.PLAYER, Audit.Vote.class, gameService::auditVote);
 
         // ---- 通用 ----
-        route(ClientEvent.SYNC_REQUEST, null, EmptyPayload.class, (who, payload) -> gameService.sync(who));
+        route(ClientEvent.SYNC_REQUEST, null, EmptyPayload.class, gameService::sync);
     }
 
-    public void dispatch(ClientIdentity who, ClientMessage message) {
+    public void dispatch(GameClient client, ClientMessage message) {
+        ClientIdentity who = client.identity();
         Route<?> route = routes.get(message.event());
         if (route == null) {
             throw new BizException(ErrorCode.BAD_REQUEST, "未知事件: " + message.event());
         }
-        invoke(route, who, message.payload());
+        Room room = rooms.getRoom(who.roomId());
+        synchronized (room) {
+            if (clients.find(who.roomId(), who.token()).orElse(null) != client) {
+                throw new BizException(ErrorCode.INVALID_TOKEN);
+            }
+            Runnable effect = prepare(route, room, who, message.payload());
+            client.deliver(ServerMessage.ack(message.reqId()));
+            try {
+                effect.run();
+            } catch (RuntimeException e) {
+                log.error("已受理的事件执行失败 room={} event={}", room.getRoomId(), message.event(), e);
+                client.close(CloseStatus.SERVER_ERROR);
+            }
+        }
     }
 
     /**
@@ -72,7 +102,7 @@ public class EventRouter {
         routes.put(event, new Route<>(role, type, handler));
     }
 
-    private <T> void invoke(Route<T> route, ClientIdentity who, JsonNode node) {
+    private <T> Runnable prepare(Route<T> route, Room room, ClientIdentity who, JsonNode node) {
         if (route.role() != null && route.role() != who.role()) {
             throw new BizException(ErrorCode.FORBIDDEN);
         }
@@ -82,7 +112,7 @@ public class EventRouter {
             ConstraintViolation<T> first = violations.iterator().next();
             throw new BizException(ErrorCode.BAD_REQUEST, first.getPropertyPath() + " " + first.getMessage());
         }
-        route.handler().handle(who, payload);
+        return route.handler().prepare(room, who, payload);
     }
 
     private <T> T parse(JsonNode node, Class<T> type) {

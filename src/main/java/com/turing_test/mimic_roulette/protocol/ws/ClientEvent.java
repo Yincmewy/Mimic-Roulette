@@ -12,6 +12,7 @@ public final class ClientEvent {
     public static final String CHAT_MESSAGE = "chat_message";
     public static final String TYPING = "typing";
     public static final String ACCUSE_AI = "accuse_ai";
+    public static final String AUDIT_VOTE = "audit_vote";
     public static final String SYNC_REQUEST = "sync_request";
     public static final String PING = "ping";
 

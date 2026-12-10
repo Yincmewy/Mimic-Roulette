@@ -2,9 +2,18 @@ package com.turing_test.mimic_roulette.model;
 
 import com.turing_test.mimic_roulette.protocol.enums.Camp;
 import com.turing_test.mimic_roulette.protocol.enums.GameState;
+import com.turing_test.mimic_roulette.protocol.ws.Audit;
+import com.turing_test.mimic_roulette.protocol.ws.server.AiThoughtPayload;
+import com.turing_test.mimic_roulette.protocol.ws.server.ActionResultPayload;
+import com.turing_test.mimic_roulette.protocol.ws.server.ChatBroadcastPayload;
 import lombok.Getter;
 import lombok.Setter;
 
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.Map;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -27,9 +36,21 @@ public class Room {
     private GameState state = GameState.LOBBY;
     private int round;
     private Integer currentTurnSeat;
+    private boolean currentTurnExtra;
     /** 当前状态截止时间（epoch ms） */
     private Long deadline;
-    // TODO 酒杯队列、当前杯加倍标记、最近聊天、AI 内心 OS 记录、单线程调度器与当前 ScheduledFuture
+    private final DeadlineTimer phaseTimer = new DeadlineTimer();
+    private final List<Cup> drinks = new ArrayList<>();
+    private int roundTotal;
+    private Integer peekSeat;
+    private ActionResultPayload lastDrink;
+    private int cupsConsumed;
+    private Audit.Started audit;
+    private String auditCaption;
+    private final Map<Integer, Audit.Choice> auditVotes = new HashMap<>();
+    private final List<Audit.Result> auditHistory = new ArrayList<>();
+    private final Deque<AiThoughtPayload> commentary = new ArrayDeque<>();
+    private final Deque<ChatBroadcastPayload> recentChats = new ArrayDeque<>();
 
     public Room(String roomId, String screenKey, int aiCount) {
         this.roomId = roomId;

@@ -2,8 +2,10 @@ package com.turing_test.mimic_roulette.ws;
 
 import com.turing_test.mimic_roulette.client.GameClient;
 import com.turing_test.mimic_roulette.model.ClientIdentity;
+import com.turing_test.mimic_roulette.model.DeadlineTimer;
 import com.turing_test.mimic_roulette.protocol.ws.ServerMessage;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.scheduling.TaskScheduler;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
@@ -26,11 +28,26 @@ public class WsGameClient implements GameClient {
     private final WebSocketSession session;
     private final JsonMapper jsonMapper;
 
-    public WsGameClient(ClientIdentity identity, WebSocketSession session, JsonMapper jsonMapper) {
+    private final TaskScheduler scheduler;
+    private final DeadlineTimer readTimeout = new DeadlineTimer();
+
+    public WsGameClient(ClientIdentity identity, WebSocketSession session, JsonMapper jsonMapper, TaskScheduler scheduler) {
+        this.scheduler = scheduler;
         this.identity = identity;
         // 多线程同时广播时保证发送串行
         this.session = new ConcurrentWebSocketSessionDecorator(session, SEND_TIME_LIMIT_MS, BUFFER_SIZE_LIMIT);
         this.jsonMapper = jsonMapper;
+    }
+
+    public synchronized void received() {
+        if (session.isOpen()) {
+            readTimeout.arm(scheduler, this, scheduler.getClock().instant().plusSeconds(40),
+                    () -> close(CloseStatus.GOING_AWAY.withReason("read timeout")));
+        }
+    }
+
+    public synchronized void stopHeartbeat() {
+        readTimeout.cancel();
     }
 
     @Override
@@ -45,7 +62,7 @@ public class WsGameClient implements GameClient {
         }
         try {
             session.sendMessage(new TextMessage(jsonMapper.writeValueAsString(message)));
-        } catch (IOException | SessionLimitExceededException e) {
+        } catch (IOException | IllegalStateException | SessionLimitExceededException e) {
             log.warn("发送失败 room={} event={}: {}", identity.roomId(), message.event(), e.getMessage());
         }
     }

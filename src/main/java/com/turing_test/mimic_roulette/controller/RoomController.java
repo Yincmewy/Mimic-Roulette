@@ -2,7 +2,6 @@ package com.turing_test.mimic_roulette.controller;
 
 import com.turing_test.mimic_roulette.config.MimicProperties;
 import com.turing_test.mimic_roulette.model.Room;
-import com.turing_test.mimic_roulette.model.Seat;
 import com.turing_test.mimic_roulette.protocol.enums.GameState;
 import com.turing_test.mimic_roulette.protocol.rest.ApiResponse;
 import com.turing_test.mimic_roulette.protocol.rest.CreateRoomRequest;
@@ -43,16 +42,22 @@ public class RoomController {
     @GetMapping("/{roomId}")
     public ApiResponse<RoomInfoResponse> getRoom(@PathVariable String roomId) {
         Room room = roomManager.getRoom(roomId);
-        int slots = room.humanSlots();
-        int joined = room.humanJoined();
-        boolean joinable = room.getState() == GameState.LOBBY && joined < slots;
-        return ApiResponse.success(new RoomInfoResponse(roomId, room.getState(), slots, joined, joinable));
+        synchronized (room) {
+            int slots = room.humanSlots();
+            int joined = room.humanJoined();
+            boolean joinable = room.getState() == GameState.LOBBY && joined < slots;
+            return ApiResponse.success(new RoomInfoResponse(roomId, room.getState(), slots, joined, joinable));
+        }
+    }
+
+    @PostMapping("/{roomId}/nicknames/random")
+    public ApiResponse<JoinRoomRequest> randomNickname(@PathVariable String roomId) {
+        return ApiResponse.success(roomManager.suggestNickname(roomId));
     }
 
     /** 入座 */
     @PostMapping("/{roomId}/join")
     public ApiResponse<JoinRoomResponse> join(@PathVariable String roomId, @Valid @RequestBody JoinRoomRequest request) {
-        Seat seat = roomManager.join(roomId, request.nickname());
-        return ApiResponse.success(new JoinRoomResponse(seat.getToken(), seat.getSeatId()));
+        return ApiResponse.success(roomManager.join(roomId, request));
     }
 }

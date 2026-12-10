@@ -1,6 +1,7 @@
 package com.turing_test.mimic_roulette.ws.router;
 
 import com.turing_test.mimic_roulette.model.ClientIdentity;
+import com.turing_test.mimic_roulette.model.Room;
 
 /**
  * 单个事件的处理函数，校验失败抛 BizException
@@ -8,5 +9,5 @@ import com.turing_test.mimic_roulette.model.ClientIdentity;
 @FunctionalInterface
 public interface EventHandler<T> {
 
-    void handle(ClientIdentity who, T payload);
+    Runnable prepare(Room room, ClientIdentity who, T payload);
 }

@@ -2,6 +2,8 @@ package com.turing_test.mimic_roulette.protocol.ws.server;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.turing_test.mimic_roulette.protocol.enums.Camp;
+import com.turing_test.mimic_roulette.protocol.ws.Audit;
+import com.turing_test.mimic_roulette.protocol.enums.ChatPhrase;
 import com.turing_test.mimic_roulette.protocol.enums.DrinkResult;
 import com.turing_test.mimic_roulette.protocol.enums.GameState;
 import com.turing_test.mimic_roulette.protocol.enums.ItemType;
@@ -23,11 +25,19 @@ public record RoomSnapshot(
         int round,
         Integer currentTurnSeat,
         Drinks drinks,
+        Lobby lobby,
         List<SeatView> seats,
-        List<ChatView> recentChats,
+        List<ChatBroadcastPayload> recentChats,
+        boolean auditEnabled,
+        Audit.Started audit,
+        String auditCaption,
+        List<Audit.Result> auditHistory,
         YouView you,
         GodView godView
 ) {
+
+    public record Lobby(int humanJoined, int humanSlots) {
+    }
 
     public record Drinks(int total, int remaining, int safeLeft, int poisonLeft, boolean currentDoubled) {
     }
@@ -51,10 +61,11 @@ public record RoomSnapshot(
     ) {
     }
 
-    public record ChatView(int seatId, String content, long ts) {
+    public record ChatOption(ChatPhrase phraseId, String content, Integer targetSeat) {
     }
 
-    public record YouView(int seatId, List<ItemType> items, int accuseLeft, List<Knowledge> knowledge) {
+    public record YouView(int seatId, List<ItemType> items, int accuseLeft, List<Knowledge> knowledge,
+                          List<ChatOption> chatOptions, Audit.Choice auditChoice) {
     }
 
     /**

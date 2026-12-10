@@ -5,6 +5,7 @@ public enum GameState {
     ROUND_INTRO,
     PLAYER_TURN,
     ACTION_RESOLVE,
+    AUDIT_VOTE,
     ACCUSE_FREEZE,
     GAME_OVER
 }
