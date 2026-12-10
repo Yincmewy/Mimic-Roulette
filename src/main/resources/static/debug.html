@@ -1,0 +1,698 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>拟态酒馆 联调台</title>
+<style>
+  :root {
+    --bg: #120b10; --panel: #1d1219; --panel-2: #26171f; --line: #3a2430;
+    --text: #eadde3; --muted: #9a8590; --accent: #d8466b; --accent-2: #8f5cf0;
+    --safe: #3fbf7f; --poison: #e0465a; --warn: #e6a23c;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.5 ui-sans-serif, system-ui, "Microsoft YaHei", sans-serif; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button { background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { border-color: #6b2333; color: #ff8fa3; }
+  input, select, textarea { background: #0e080c; border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; min-width: 0; }
+  input[type=number] { width: 56px; }
+  textarea { width: 100%; resize: vertical; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+  header { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; z-index: 5; }
+  header h1 { font-size: 15px; margin: 0; color: var(--accent); letter-spacing: 1px; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
+  .grow { flex: 1; }
+  .muted { color: var(--muted); }
+  .mono { font-family: ui-monospace, Consolas, monospace; }
+  main { display: grid; grid-template-columns: minmax(340px, 420px) 1fr; gap: 12px; padding: 12px 16px; }
+  @media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
+  .col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; min-width: 0; transition: border-color .2s, box-shadow .2s; }
+  .card-h { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; }
+  .card-h b { font-size: 14px; }
+  .card.my-turn { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 0 18px #d8466b40; }
+  .card.dead { opacity: .55; }
+  .card.flash { animation: flash .6s; }
+  @keyframes flash { 0%, 100% { background: var(--panel); } 30% { background: #5a1020; } }
+  .sub { color: var(--muted); font-size: 12px; margin-top: 8px; }
+  #players { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 12px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: #555; flex: none; }
+  .dot.open { background: var(--safe); } .dot.connecting { background: var(--warn); } .dot.closed { background: var(--poison); }
+  .status { display: flex; flex-wrap: wrap; gap: 4px 10px; padding: 6px 8px; background: var(--panel-2); border-radius: 6px; }
+  .badge { padding: 0 6px; border-radius: 4px; background: #3b1d2b; color: #ffb3c4; font-weight: 600; }
+  .cd { font-variant-numeric: tabular-nums; color: var(--warn); }
+  .banner { margin: 6px 0; padding: 4px 8px; border-left: 3px solid var(--accent-2); background: #1f1530; border-radius: 4px; min-height: 1.5em; }
+  .banner:empty { display: none; }
+  .seat-row { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; padding: 3px 6px; border-radius: 5px; }
+  .seat-row.turn { background: #3b1d2b; }
+  .seat-row.me b { color: var(--accent); }
+  .seat-row.dead { text-decoration: line-through; color: var(--muted); }
+  .hp { color: var(--poison); letter-spacing: 1px; }
+  .tag { font-size: 11px; padding: 0 5px; border-radius: 4px; background: #2e2330; color: var(--muted); }
+  .tag.ai { background: #3a1f5c; color: #cdb3ff; } .tag.human { background: #1b3a2b; color: #9fe3bf; }
+  .tag.warn { background: #3d2e12; color: #f3c77b; }
+  .cup { display: inline-block; min-width: 26px; text-align: center; padding: 1px 4px; margin: 2px; border-radius: 5px; font-weight: 600; }
+  .cup.safe { background: #173a29; color: #8ee6b6; } .cup.poison { background: #4a1420; color: #ff9aa8; }
+  .cup.cur { outline: 2px solid var(--warn); }
+  .items button { margin: 2px; }
+  .chats { max-height: 130px; overflow: auto; margin-top: 6px; padding: 4px 6px; background: #0e080c; border-radius: 6px; }
+  .chats:empty { display: none; }
+  #log { max-height: 60vh; overflow: auto; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+  #log details { border-bottom: 1px solid #24161d; }
+  #log summary { cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 1px 0; }
+  #log pre { margin: 2px 0 6px; padding: 6px; background: #0e080c; border-radius: 4px; white-space: pre-wrap; word-break: break-all; }
+  .dir-up { color: #7fb4ff; } .dir-down { color: #9fe3bf; } .dir-bad { color: var(--poison); }
+  #toast { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 6px; z-index: 10; }
+  #toast div { background: #3b1d2b; border: 1px solid var(--accent); padding: 6px 12px; border-radius: 6px; max-width: 360px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>拟态酒馆 · 联调台</h1>
+  <label>后端 <input id="base" size="22"></label>
+  <label>房间号 <input id="roomId" size="6"></label>
+  <label>screenKey <input id="screenKey" size="22" class="mono"></label>
+  <span class="grow"></span>
+  <label>AI 数 <select id="aiCount"><option>1</option><option>2</option></select></label>
+  <button class="primary" id="btnCreate">创建房间</button>
+  <button id="btnScreen">连接大屏</button>
+</header>
+
+<main>
+  <div class="col">
+    <div class="card" id="screen">
+      <div class="card-h"><span class="dot"></span><b>大屏 / 房主</b><span class="close-info muted"></span><span class="grow"></span>
+        <button data-a="disconnect">断开</button></div>
+      <div class="row">
+        <label>AI 数 <select class="cfg-ai"><option>1</option><option>2</option></select></label>
+        <button data-a="config">host_config</button>
+        <label><input type="checkbox" class="fill" checked> AI 补位</label>
+        <button class="primary" data-a="start">开局</button>
+        <button data-a="sync">同步</button>
+      </div>
+      <div class="status"></div>
+      <div class="banner"></div>
+      <div class="sub">上帝视角 · 酒杯队列（▶ 为当前杯）</div>
+      <div class="queue"></div>
+      <div class="sub">座位</div>
+      <div class="seats"></div>
+      <div class="chats"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-h"><b>原始报文</b><span class="grow"></span>
+        <select id="rawTarget"></select><button id="btnRaw">发送</button></div>
+      <textarea id="raw" rows="3">{ "event": "sync_request", "payload": {} }</textarea>
+    </div>
+
+    <div class="card">
+      <div class="card-h"><b>事件日志</b><span class="grow"></span>
+        <label><input type="checkbox" id="hideNoise" checked> 隐藏 ping/typing/ack</label>
+        <input id="logFilter" placeholder="过滤" size="8">
+        <button id="btnClearLog">清空</button></div>
+      <div id="log"></div>
+    </div>
+  </div>
+
+  <div class="col">
+    <div class="card">
+      <div class="row">
+        <button class="primary" id="btnJoin">随机昵称加入玩家</button>
+        <button id="btnFill">一键补满真人</button>
+        <span class="grow"></span>
+        <span class="muted">道具/动作按钮不做前端校验，用于测试服务端拒绝逻辑</span>
+      </div>
+    </div>
+    <div id="players"></div>
+  </div>
+</main>
+<div id="toast"></div>
+
+<script>
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ITEM = { peek: '窥视镜', swap: '暗手调包', double: '烈酒加倍', handcuff: '禁酒手铐' };
+const STATE = { LOBBY: '大厅', ROUND_INTRO: '回合开场', PLAYER_TURN: '玩家回合', ACTION_RESOLVE: '结算中', ACCUSE_FREEZE: '拍桌冻结', GAME_OVER: '游戏结束' };
+const NOISE = new Set(['ping', 'pong', 'typing', 'typing_changed', 'ack']);
+const STORE_KEY = 'mimic-debug';
+
+const app = { roomId: '', screenKey: '', screen: null, players: [] };
+
+// ---------- 工具 ----------
+function toast(text) {
+  const d = document.createElement('div');
+  d.textContent = text;
+  $('#toast').append(d);
+  setTimeout(() => d.remove(), 3500);
+}
+
+function baseUrl() {
+  return $('#base').value.trim().replace(/\/$/, '');
+}
+
+function save() {
+  try {
+    localStorage.setItem(STORE_KEY, JSON.stringify({
+      base: baseUrl(), roomId: app.roomId, screenKey: app.screenKey, players: app.players.map(v => v.p)
+    }));
+  } catch { /* 隐私模式等场景忽略 */ }
+}
+
+function load() {
+  try { return JSON.parse(localStorage.getItem(STORE_KEY)) || {}; } catch { return {}; }
+}
+
+async function api(method, path, body) {
+  log('REST', 'up', `${method} ${path}`, body ?? null);
+  const res = await fetch(baseUrl() + path, {
+    method,
+    headers: body ? { 'Content-Type': 'application/json' } : {},
+    body: body ? JSON.stringify(body) : undefined
+  });
+  let json;
+  try { json = await res.json(); } catch { throw new Error(`HTTP ${res.status}`); }
+  log('REST', json.ok ? 'down' : 'bad', `${res.status} ${method} ${path}`, json);
+  if (!json.ok) throw new Error(`${json.error?.code}: ${json.error?.message}`);
+  return json.data;
+}
+
+// ---------- 日志 ----------
+function log(source, dir, title, data) {
+  const d = document.createElement('details');
+  d.dataset.source = source;
+  d.dataset.event = title;
+  const arrow = { up: '↑', down: '↓', bad: '✗' }[dir] || '•';
+  const t = new Date().toTimeString().slice(0, 8);
+  d.innerHTML = `<summary><span class="muted">${t}</span> <span class="dir-${dir}">${arrow}</span> <b>${esc(source)}</b> ${esc(title)}</summary><pre>${esc(JSON.stringify(data, null, 2))}</pre>`;
+  applyLogFilter(d);
+  const box = $('#log');
+  box.prepend(d);
+  while (box.childElementCount > 500) box.lastElementChild.remove();
+}
+
+function applyLogFilter(d) {
+  const hide = $('#hideNoise').checked && NOISE.has(d.dataset.event);
+  const kw = $('#logFilter').value.trim();
+  const miss = kw && !(d.dataset.source + ' ' + d.dataset.event).includes(kw);
+  d.hidden = hide || miss;
+}
+
+// ---------- WebSocket 连接 ----------
+class Conn {
+  constructor(label, token, view) {
+    Object.assign(this, { label, token, view });
+    this.n = 0;
+    this.lastSeq = 0;
+    this.offset = 0;
+    this.retry = 0;
+    this.manual = false;
+  }
+
+  open() {
+    this.manual = false;
+    clearTimeout(this.retryTimer);
+    this.ws?.close(1000);
+    const u = new URL(baseUrl());
+    const proto = u.protocol === 'https:' ? 'wss:' : 'ws:';
+    const ws = this.ws = new WebSocket(`${proto}//${u.host}/ws?roomId=${encodeURIComponent(app.roomId)}&token=${encodeURIComponent(this.token)}`);
+    this.view.setStatus('connecting');
+    ws.onopen = () => {
+      this.retry = 0;
+      this.lastSeq = 0;
+      this.view.setStatus('open');
+      this.pinger = setInterval(() => this.send('ping'), 15000);
+    };
+    ws.onmessage = e => this.handle(JSON.parse(e.data));
+    ws.onclose = e => {
+      if (ws !== this.ws) return;
+      clearInterval(this.pinger);
+      this.view.setStatus('closed', `${e.code} ${e.reason || ''}`);
+      log(this.label, 'bad', `close ${e.code}`, { code: e.code, reason: e.reason });
+      // 4xxx 为业务关闭码（token 无效 / 被顶号 / 房间解散），不自动重连
+      if (!this.manual && e.code !== 1000 && e.code < 4000) {
+        const delay = Math.min(8000, 1000 * 2 ** this.retry++);
+        this.retryTimer = setTimeout(() => this.open(), delay);
+      }
+    };
+  }
+
+  close() {
+    this.manual = true;
+    clearTimeout(this.retryTimer);
+    this.ws?.close(1000);
+  }
+
+  send(event, payload) {
+    if (this.ws?.readyState !== WebSocket.OPEN) {
+      toast(`${this.label} 未连接`);
+      return;
+    }
+    const msg = { event };
+    if (event !== 'ping') msg.reqId = `${this.label}-${++this.n}`;
+    if (payload !== undefined) msg.payload = payload;
+    this.sendRaw(msg);
+  }
+
+  sendRaw(msg) {
+    this.ws.send(JSON.stringify(msg));
+    log(this.label, 'up', msg.event, msg);
+  }
+
+  handle(m) {
+    if (m.serverTime) this.offset = m.serverTime - Date.now();
+    if (m.seq != null) {
+      if (this.lastSeq && m.seq > this.lastSeq + 1) {
+        log(this.label, 'bad', `seq 跳号 ${this.lastSeq} → ${m.seq}`, m);
+        this.send('sync_request', {});
+      }
+      this.lastSeq = Math.max(this.lastSeq, m.seq);
+    }
+    log(this.label, m.event === 'error' ? 'bad' : 'down', m.event, m);
+    this.view.onMessage(m);
+  }
+
+  now() {
+    return Date.now() + this.offset;
+  }
+}
+
+// ---------- 通用渲染 ----------
+function seatName(snap, id) {
+  const s = snap?.seats?.find(x => x.seatId === id);
+  return s ? `#${id} ${s.nickname}` : `#${id}`;
+}
+
+function describe(m, name) {
+  const p = m.payload || {};
+  switch (m.event) {
+    case 'round_started':
+      return `第 ${p.round} 轮：${p.total} 杯 = ${p.safe} 安全 + ${p.poison} 毒`;
+    case 'turn_started':
+      return `轮到 ${name(p.seatId)}${p.extraTurn ? '（连动）' : ''}${p.skipped?.length ? `，手铐跳过 ${p.skipped.map(name).join('、')}` : ''}`;
+    case 'item_used':
+      return `${name(p.actorSeat)} 使用【${ITEM[p.itemType] || p.itemType}】${p.targetSeat != null ? ` → ${name(p.targetSeat)}` : ''}`;
+    case 'action_result':
+      return `${name(p.actorSeat)} ${p.action === 'DRINK_SELF' ? '自饮' : `敬 ${name(p.drinkerSeat)}`}：`
+        + `${p.drinkResult === 'poison' ? '☠ 毒酒' : '安全酒'}${p.doubled ? '（加倍）' : ''}`
+        + `${p.damage ? `，-${p.damage} 血 → ${p.hpAfter}` : ''}${p.eliminated ? '，出局' : ''}`
+        + `${p.extraTurn ? '，连动' : ''}${p.drawnItem ? '，摸道具' : ''}${p.timeout ? ' [超时]' : ''}`;
+    case 'accuse_started':
+      return `🖐 ${name(p.accuserSeat)} 拍桌指认 ${name(p.targetSeat)}！`;
+    case 'accuse_result':
+      return p.success
+        ? `揭面成功：${name(p.targetSeat)} 是 AI，${name(p.accuserSeat)} 回到 ${p.accuserHpAfter} 血`
+        : `指认失败：${name(p.targetSeat)} 是真人，${name(p.accuserSeat)} 剩 ${p.accuserHpAfter} 血`;
+    case 'game_over':
+      return `游戏结束：${p.winner === 'human' ? '真人' : 'AI'} 阵营胜（${p.reason}）`;
+    default:
+      return null;
+  }
+}
+
+function statusHtml(snap) {
+  if (!snap) return '<span class="muted">等待快照…</span>';
+  const parts = [`<span class="badge">${STATE[snap.state] || snap.state}</span>`];
+  if (snap.deadline) parts.push('<span class="cd">-</span>');
+  if (snap.lobby) parts.push(`真人 ${snap.lobby.humanJoined}/${snap.lobby.humanSlots}`);
+  if (snap.round) parts.push(`第 ${snap.round} 轮`);
+  if (snap.currentTurnSeat != null) parts.push(`当前 ${esc(seatName(snap, snap.currentTurnSeat))}`);
+  const d = snap.drinks;
+  if (d && d.total) {
+    parts.push(`酒 ${d.remaining}/${d.total} · <span style="color:var(--safe)">安全 ${d.safeLeft}</span> · <span style="color:var(--poison)">毒 ${d.poisonLeft}</span>${d.currentDoubled ? ' · <span class="tag warn">当前杯加倍</span>' : ''}`);
+  }
+  return parts.join(' ');
+}
+
+function seatsHtml(snap, { me = null, god = null } = {}) {
+  if (!snap?.seats?.length) return '<span class="muted">无座位</span>';
+  return snap.seats.map(s => {
+    const turn = snap.currentTurnSeat === s.seatId && snap.state !== 'LOBBY';
+    const cls = ['seat-row', s.alive ? '' : 'dead', turn ? 'turn' : '', s.seatId === me ? 'me' : ''].join(' ');
+    const tags = [];
+    if (!s.connected) tags.push('<span class="tag warn">离线</span>');
+    if (s.handcuffed) tags.push('<span class="tag warn">手铐</span>');
+    if (s.isTyping ?? s.typing) tags.push('<span class="tag">输入中…</span>');
+    if (s.accuseUsed) tags.push('<span class="tag">已拍桌</span>');
+    if (s.revealed) tags.push(`<span class="tag ${s.revealed}">${s.revealed === 'ai' ? '已揭面 AI' : '已证真人'}</span>`);
+    const camp = god?.camps?.[s.seatId];
+    if (camp) tags.push(`<span class="tag ${camp}">${camp === 'ai' ? 'AI' : '真人'}</span>`);
+    const items = god?.seatItems?.[s.seatId];
+    const itemText = items ? items.map(i => ITEM[i] || i).join('、') || '无道具' : `道具 ${s.itemCount}`;
+    const hearts = '♥'.repeat(Math.max(0, s.hp)) + '♡'.repeat(Math.max(0, s.maxHp - s.hp));
+    return `<div class="${cls}">${turn ? '▶' : ''}<b>#${s.seatId} ${esc(s.nickname)}</b><span class="hp">${hearts}</span><span class="muted">${esc(itemText)}</span>${tags.join('')}</div>`;
+  }).join('');
+}
+
+function chatsHtml(snap, chats) {
+  return chats.map(c => `<div><span class="muted">${esc(seatName(snap, c.seatId))}：</span>${c.targetSeat == null ? '' : '@#' + c.targetSeat + ' '}${esc(c.content)}</div>`).join('');
+}
+
+function tickCountdown(el, snap, conn) {
+  const cd = $('.cd', el);
+  if (!cd || !snap?.deadline) return;
+  cd.textContent = `${Math.max(0, (snap.deadline - conn.now()) / 1000).toFixed(1)}s`;
+}
+
+function patchSnapshot(snap, m) {
+  if (!snap) return;
+  const p = m.payload || {};
+  if (m.event === 'state_changed') {
+    Object.assign(snap, { state: p.state, deadline: p.deadline ?? null, currentTurnSeat: p.currentTurnSeat ?? null });
+  } else if (m.event === 'typing_changed') {
+    const s = snap.seats?.find(x => x.seatId === p.seatId);
+    if (s) s.isTyping = p.typing;
+  } else if (m.event === 'seat_presence') {
+    const s = snap.seats?.find(x => x.seatId === p.seatId);
+    if (s) s.connected = p.connected;
+  }
+}
+
+// ---------- 大屏 ----------
+class ScreenView {
+  constructor() {
+    this.el = $('#screen');
+    this.snap = null;
+    this.chats = [];
+    this.conn = null;
+    this.el.addEventListener('click', e => {
+      const a = e.target.closest('[data-a]')?.dataset.a;
+      if (!a || !this.conn) return;
+      if (a === 'config') this.conn.send('host_config', { aiCount: Number($('.cfg-ai', this.el).value) });
+      if (a === 'start') this.conn.send('host_start', { fillWithAi: $('.fill', this.el).checked });
+      if (a === 'sync') this.conn.send('sync_request', {});
+      if (a === 'disconnect') this.conn.close();
+    });
+  }
+
+  connect(screenKey) {
+    this.conn?.close();
+    this.conn = new Conn('大屏', screenKey, this);
+    this.conn.open();
+    refreshRawTargets();
+  }
+
+  setStatus(state, info = '') {
+    $('.dot', this.el).className = `dot ${state}`;
+    $('.close-info', this.el).textContent = info;
+  }
+
+  onMessage(m) {
+    patchSnapshot(this.snap, m);
+    if (m.event === 'room_snapshot') {
+      this.snap = m.payload;
+      this.chats = [...(this.snap.recentChats || [])];
+    } else if (m.event === 'chat_broadcast') {
+      this.chats.push(m.payload);
+    } else if (m.event === 'error') {
+      toast(`大屏：${m.payload.code} ${m.payload.message}`);
+    }
+    const text = describe(m, id => seatName(this.snap, id));
+    if (text) $('.banner', this.el).textContent = text;
+    this.render();
+  }
+
+  render() {
+    const snap = this.snap;
+    $('.status', this.el).innerHTML = statusHtml(snap);
+    const queue = snap?.godView?.drinksQueue || [];
+    $('.queue', this.el).innerHTML = queue.length
+      ? queue.map((d, i) => `<span class="cup ${d} ${i === 0 ? 'cur' : ''}">${i === 0 ? '▶' : i}${d === 'poison' ? '☠' : '✓'}</span>`).join('')
+      : '<span class="muted">空</span>';
+    $('.seats', this.el).innerHTML = seatsHtml(snap, { god: snap?.godView });
+    $('.chats', this.el).innerHTML = chatsHtml(snap, this.chats);
+    this.tick();
+  }
+
+  tick() {
+    if (this.conn) tickCountdown(this.el, this.snap, this.conn);
+  }
+}
+
+// ---------- 玩家 ----------
+class PlayerView {
+  constructor(p) {
+    this.p = p;
+    this.snap = null;
+    this.chats = [];
+    this.el = document.createElement('div');
+    this.el.className = 'card';
+    this.el.innerHTML = `
+      <div class="card-h"><span class="dot"></span><b>${esc(p.nickname)}</b><span class="seat-no muted"></span>
+        <span class="close-info muted"></span><span class="grow"></span>
+        <button data-a="reconnect">重连</button><button data-a="disconnect">断开</button><button data-a="remove" class="danger">移除</button></div>
+      <div class="status"></div>
+      <div class="banner"></div>
+      <div class="seats"></div>
+      <div class="sub">我的道具（点击使用）</div>
+      <div class="items"></div>
+      <div class="row">
+        <label>目标 <select class="target"></select></label>
+        <label>调包位 <input class="swap" type="number" min="1" value="1"></label>
+      </div>
+      <div class="row">
+        <button class="primary" data-a="drink">自己干了</button>
+        <button data-a="toast">敬给目标</button>
+        <button class="danger" data-a="accuse">拍桌揭面</button>
+        <span class="grow"></span>
+        <button data-a="sync">同步</button>
+      </div>
+      <div class="knowledge muted"></div>
+      <div class="audit-status"></div><div class="row audit-votes"></div>
+      <div class="chats"></div>
+      <div class="row chat-options"></div>
+      <div class="last muted mono"></div>`;
+    this.el.addEventListener('click', e => this.onClick(e));
+    this.conn = new Conn(p.nickname, p.token, this);
+  }
+
+  target() {
+    const v = $('.target', this.el).value;
+    return v === '' ? null : Number(v);
+  }
+
+  onClick(e) {
+    const vote = e.target.closest('[data-vote]')?.dataset.vote;
+    if (vote && this.snap.audit) {
+      this.conn.send('audit_vote', {auditId: this.snap.audit.auditId, choice: vote});
+      this.conn.send('sync_request', {});
+      return;
+    }
+    const phraseId = e.target.closest('[data-phrase]')?.dataset.phrase;
+    if (phraseId) {
+      const option = this.snap.you.chatOptions.find(o => o.phraseId === phraseId);
+      this.conn.send('chat_message', { phraseId, targetSeat: option.targetSeat ?? this.target() });
+      return;
+    }
+    const item = e.target.closest('[data-item]')?.dataset.item;
+    if (item) {
+      const payload = { itemType: item };
+      if (item === 'handcuff') payload.targetSeat = this.target();
+      if (item === 'swap') payload.swapIndex = Number($('.swap', this.el).value);
+      this.conn.send('use_item', payload);
+      return;
+    }
+    switch (e.target.closest('[data-a]')?.dataset.a) {
+      case 'drink': this.conn.send('player_action', { action: 'DRINK_SELF' }); break;
+      case 'toast': this.conn.send('player_action', { action: 'TOAST_OTHER', targetSeat: this.target() }); break;
+      case 'accuse': this.conn.send('accuse_ai', { targetSeat: this.target() }); break;
+      case 'sync': this.conn.send('sync_request', {}); break;
+      case 'reconnect': this.conn.open(); break;
+      case 'disconnect': this.conn.close(); break;
+      case 'remove': removePlayer(this); break;
+    }
+  }
+
+  setStatus(state, info = '') {
+    $('.dot', this.el).className = `dot ${state}`;
+    $('.close-info', this.el).textContent = info;
+  }
+
+  me() {
+    return this.snap?.you?.seatId ?? null;
+  }
+
+  onMessage(m) {
+    patchSnapshot(this.snap, m);
+    const p = m.payload || {};
+    switch (m.event) {
+      case 'room_snapshot':
+        this.snap = p;
+        this.chats = [...(p.recentChats || [])];
+        break;
+      case 'chat_broadcast':
+        this.chats.push(p);
+        break;
+      case 'ack':
+        $('.last', this.el).textContent = `✓ ack ${m.replyTo ?? ''}`;
+        break;
+      case 'error':
+        $('.last', this.el).textContent = `✗ ${p.code} ${p.message}`;
+        toast(`${this.p.nickname}：${p.code} ${p.message}`);
+        break;
+      case 'peek_result':
+        $('.last', this.el).textContent = `👁 当前杯是 ${p.result === 'poison' ? '☠ 毒酒' : '安全酒'}`;
+        break;
+      case 'action_result':
+        if (p.drinkerSeat === this.me() && p.drinkResult === 'poison') {
+          this.el.classList.remove('flash');
+          void this.el.offsetWidth;
+          this.el.classList.add('flash');
+        }
+        break;
+    }
+    const text = describe(m, id => seatName(this.snap, id));
+    if (text) $('.banner', this.el).textContent = text;
+    this.render();
+  }
+
+  render() {
+    const snap = this.snap;
+    const me = this.me();
+    $('.seat-no', this.el).textContent = me != null ? `#${me}` : '';
+    $('.status', this.el).innerHTML = statusHtml(snap);
+    $('.seats', this.el).innerHTML = seatsHtml(snap, { me });
+
+    const items = snap?.you?.items || [];
+    $('.items', this.el).innerHTML = items.length
+      ? items.map(i => `<button data-item="${esc(i)}">${ITEM[i] || esc(i)}</button>`).join('')
+      : '<span class="muted">无</span>';
+
+    const select = $('.target', this.el);
+    const keep = select.value;
+    const others = (snap?.seats || []).filter(s => s.seatId !== me);
+    select.innerHTML = '<option value="">—</option>' + others
+      .map(s => `<option value="${s.seatId}">#${s.seatId} ${esc(s.nickname)}${s.alive ? '' : '（出局）'}</option>`).join('');
+    if ([...select.options].some(o => o.value === keep)) select.value = keep;
+
+    const know = snap?.you?.knowledge || [];
+    const accuse = snap?.you ? `拍桌剩余 ${snap.you.accuseLeft}` : '';
+    $('.knowledge', this.el).textContent = [accuse, ...know.map(k => `情报：第 ${k.round} 轮 +${k.cupOffset} 杯 = ${k.result === 'poison' ? '毒' : '安全'}（${ITEM[k.via] || k.via}）`)].join(' · ');
+    $('.chats', this.el).innerHTML = chatsHtml(snap, this.chats);
+
+    const myTurn = snap?.state === 'PLAYER_TURN' && snap.currentTurnSeat === me && me != null;
+    const audit = snap?.state === 'AUDIT_VOTE' && snap.audit;
+    $('.audit-status', this.el).textContent = audit ? `对账 #${audit.auditId} · 你信 #${audit.topic.actorSeat} 吗？` :
+      (snap?.auditHistory || []).map(r => `对账 #${r.auditId}：${r.checkedSeats.join('、')} 号中有 ${r.aiCount} 个 AI`).join(' / ');
+    $('.audit-votes', this.el).innerHTML = audit && snap.seats.find(s => s.seatId === me)?.alive ?
+      ['TRUST','DOUBT'].map(v => `<button data-vote="${v}" ${snap.you.auditChoice ? 'disabled' : ''}>${v}</button>`).join('') : '';
+    $('.chat-options', this.el).innerHTML = (snap?.you?.chatOptions || []).map(o =>
+      `<button data-phrase="${esc(o.phraseId)}">${o.targetSeat == null ? '' : '@#' + o.targetSeat + ' '}${esc(o.content)}</button>`
+    ).join('');
+    this.el.classList.toggle('my-turn', myTurn);
+    this.el.classList.toggle('dead', !!snap?.seats?.find(s => s.seatId === me && !s.alive));
+    this.tick();
+  }
+
+  tick() {
+    tickCountdown(this.el, this.snap, this.conn);
+  }
+}
+
+// ---------- 房间 / 玩家管理 ----------
+function setRoom(roomId, screenKey) {
+  app.roomId = roomId;
+  app.screenKey = screenKey;
+  $('#roomId').value = roomId;
+  $('#screenKey').value = screenKey;
+  save();
+}
+
+function mountPlayer(p) {
+  const v = new PlayerView(p);
+  app.players.push(v);
+  $('#players').append(v.el);
+  v.render();
+  v.conn.open();
+  refreshRawTargets();
+  save();
+}
+
+function removePlayer(v) {
+  v.conn.close();
+  v.el.remove();
+  app.players = app.players.filter(x => x !== v);
+  refreshRawTargets();
+  save();
+}
+
+async function joinPlayer() {
+  if (!app.roomId) throw new Error('先创建房间或填写房间号');
+  const path = `/api/rooms/${encodeURIComponent(app.roomId)}`;
+  const candidate = await api('POST', path + '/nicknames/random');
+  const d = await api('POST', path + '/join', candidate);
+  mountPlayer({ nickname: d.nickname, token: d.playerToken, seatId: d.seatId });
+}
+
+function refreshRawTargets() {
+  const sel = $('#rawTarget');
+  const keep = sel.value;
+  const conns = [app.screen.conn, ...app.players.map(v => v.conn)].filter(Boolean);
+  sel.innerHTML = conns.map((c, i) => `<option value="${i}">${esc(c.label)}</option>`).join('');
+  sel.value = [...sel.options].some(o => o.value === keep) ? keep : '0';
+  sel._conns = conns;
+}
+
+async function guard(fn) {
+  try { await fn(); } catch (e) { toast(e.message); }
+}
+
+$('#btnCreate').onclick = () => guard(async () => {
+  const d = await api('POST', '/api/rooms', { aiCount: Number($('#aiCount').value) });
+  [...app.players].forEach(removePlayer);
+  setRoom(d.roomId, d.screenKey);
+  $('.cfg-ai', app.screen.el).value = $('#aiCount').value;
+  app.screen.connect(d.screenKey);
+  toast(`房间 ${d.roomId} 已创建，joinUrl: ${d.joinUrl}`);
+});
+
+$('#btnScreen').onclick = () => {
+  setRoom($('#roomId').value.trim(), $('#screenKey').value.trim());
+  app.screen.connect(app.screenKey);
+};
+
+$('#roomId').onchange = () => { app.roomId = $('#roomId').value.trim(); save(); };
+$('#base').onchange = save;
+
+$('#btnJoin').onclick = () => guard(joinPlayer);
+
+$('#btnFill').onclick = () => guard(async () => {
+  if (!app.roomId) throw new Error('先创建房间或填写房间号');
+  const info = await api('GET', `/api/rooms/${encodeURIComponent(app.roomId)}`);
+  for (let i = 0; i < info.humanSlots - info.humanJoined; i++) {
+    await joinPlayer();
+  }
+});
+
+$('#btnRaw').onclick = () => {
+  const conn = $('#rawTarget')._conns?.[Number($('#rawTarget').value)];
+  if (!conn || conn.ws?.readyState !== WebSocket.OPEN) return toast('目标连接未打开');
+  try {
+    conn.sendRaw(JSON.parse($('#raw').value));
+  } catch (e) {
+    // 非法 JSON 也照发，用于测试服务端解析错误
+    conn.ws.send($('#raw').value);
+    log(conn.label, 'up', 'raw(非 JSON)', $('#raw').value);
+  }
+};
+
+$('#btnClearLog').onclick = () => { $('#log').innerHTML = ''; };
+$('#hideNoise').onchange = $('#logFilter').oninput = () => document.querySelectorAll('#log details').forEach(applyLogFilter);
+
+setInterval(() => [app.screen, ...app.players].forEach(v => v.tick()), 200);
+
+// ---------- 启动：恢复上次会话 ----------
+(function init() {
+  app.screen = new ScreenView();
+  app.screen.render();
+  const saved = load();
+  $('#base').value = saved.base || (location.protocol.startsWith('http') ? location.origin : 'http://localhost:8080');
+  if (saved.roomId) setRoom(saved.roomId, saved.screenKey || '');
+  if (saved.screenKey) app.screen.connect(saved.screenKey);
+  (saved.players || []).forEach(mountPlayer);
+  refreshRawTargets();
+})();
+</script>
+</body>
+</html>

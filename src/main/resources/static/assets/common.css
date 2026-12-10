@@ -1,0 +1,214 @@
+:root {
+  --bg: #0f080d;
+  --bg-2: #1a0e16;
+  --panel: #211320;
+  --panel-2: #2c1829;
+  --line: #43263c;
+  --text: #f1e4ea;
+  --muted: #a58b98;
+  --accent: #ff3d6e;
+  --accent-soft: #ff3d6e33;
+  --violet: #a46bff;
+  --gold: #ffc861;
+  --safe: #3fd18c;
+  --poison: #ff4560;
+  --radius: 14px;
+}
+
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+html, body { margin: 0; min-height: 100%; }
+
+body {
+  background:
+    radial-gradient(ellipse at 50% -10%, #4a1534 0%, transparent 60%),
+    radial-gradient(ellipse at 100% 100%, #2a1050 0%, transparent 55%),
+    var(--bg);
+  background-attachment: fixed;
+  color: var(--text);
+  font: 15px/1.5 system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+/* 暗角 + 扫描线 */
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 50;
+  background:
+    repeating-linear-gradient(0deg, #ffffff06 0 1px, transparent 1px 3px),
+    radial-gradient(ellipse at center, transparent 55%, #000000b0 100%);
+}
+
+[hidden] { display: none !important; }
+
+h1, h2, h3 { margin: 0; font-weight: 800; letter-spacing: .5px; }
+
+.title-neon {
+  color: #ffd6e2;
+  text-shadow: 0 0 6px var(--accent), 0 0 22px #ff3d6e88;
+}
+
+.muted { color: var(--muted); }
+.grow { flex: 1; }
+.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.col { display: flex; flex-direction: column; gap: 10px; }
+
+button, input, select { font: inherit; color: inherit; }
+
+.btn {
+  appearance: none;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  border-radius: 12px;
+  padding: 10px 16px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform .08s, border-color .15s, background .15s, opacity .15s;
+}
+.btn:hover:not(:disabled) { border-color: var(--accent); }
+.btn:active:not(:disabled) { transform: scale(.97); }
+.btn:disabled { opacity: .4; cursor: not-allowed; }
+.btn.primary { background: linear-gradient(180deg, #ff5584, #d8204f); border-color: #ff6b93; color: #fff; box-shadow: 0 4px 18px #ff3d6e55; }
+.btn.violet { background: linear-gradient(180deg, #9b6bff, #6b37d6); border-color: #b48cff; color: #fff; }
+.btn.ghost { background: transparent; }
+.btn.danger { border-color: #7a2438; color: #ff9db1; background: #2a0f18; }
+.btn.block { width: 100%; }
+.btn.big { padding: 14px 18px; font-size: 17px; }
+
+.input {
+  background: #0c060a;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 12px;
+  min-width: 0;
+  outline: none;
+}
+.input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+
+.card {
+  background: linear-gradient(180deg, #ffffff08, #ffffff02), var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 14px;
+}
+
+.badge {
+  display: inline-block;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: #3d1830;
+  color: #ffb4c8;
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.tag {
+  display: inline-block;
+  font-size: 12px;
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: #ffffff12;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.tag.ai { background: #3b2066; color: #d7c2ff; }
+.tag.human { background: #173d2c; color: #a5f0c9; }
+.tag.warn { background: #3f2e10; color: #ffd98c; }
+.tag.bad { background: #4a1220; color: #ffadbb; }
+
+.hearts { color: var(--poison); letter-spacing: 2px; white-space: nowrap; }
+.hearts .lost { color: #ffffff2a; }
+
+.cd { font-variant-numeric: tabular-nums; color: var(--gold); font-weight: 800; }
+
+.dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; background: #666; }
+.dot.on { background: var(--safe); box-shadow: 0 0 8px var(--safe); }
+.dot.off { background: var(--poison); }
+
+/* 网络状态 */
+.net {
+  position: fixed;
+  top: 10px;
+  right: 10px;
+  z-index: 60;
+  font-size: 12px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: #3f2e10;
+  color: #ffd98c;
+}
+
+/* 提示 */
+#toasts {
+  position: fixed;
+  left: 50%;
+  bottom: 22px;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 70;
+  width: min(92vw, 420px);
+  pointer-events: none;
+}
+#toasts div {
+  background: #2b1426f2;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--violet);
+  padding: 10px 14px;
+  border-radius: 10px;
+  box-shadow: 0 8px 24px #0008;
+  animation: toast-in .2s ease-out;
+}
+#toasts div.bad { border-left-color: var(--poison); }
+#toasts div.good { border-left-color: var(--safe); }
+@keyframes toast-in { from { opacity: 0; transform: translateY(8px); } }
+
+/* 全屏反馈特效 */
+.fx-layer { position: fixed; inset: 0; pointer-events: none; z-index: 40; }
+body.fx-poison .fx-layer { animation: fx-red .7s ease-out; }
+body.fx-poison main, body.fx-poison .shake { animation: shake .45s; }
+body.fx-glitch .fx-layer { animation: fx-glitch .9s steps(2); }
+@keyframes fx-red { 0% { background: #ff1a3c88; } 100% { background: transparent; } }
+@keyframes fx-glitch {
+  0% { background: repeating-linear-gradient(0deg, #a46bff55 0 3px, transparent 3px 9px); transform: translateX(-6px); }
+  50% { background: repeating-linear-gradient(0deg, #ff3d6e55 0 2px, transparent 2px 7px); transform: translateX(6px); }
+  100% { background: transparent; transform: none; }
+}
+@keyframes shake {
+  0%, 100% { transform: translate(0, 0); }
+  20% { transform: translate(-8px, 3px); }
+  40% { transform: translate(7px, -4px); }
+  60% { transform: translate(-5px, 2px); }
+  80% { transform: translate(4px, -2px); }
+}
+
+/* 全屏遮罩 */
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  display: grid;
+  place-items: center;
+  background: #07030680;
+  backdrop-filter: blur(3px);
+  padding: 16px;
+}
+.overlay .card { max-width: 560px; width: 100%; text-align: center; }
+
+.cup {
+  display: inline-grid;
+  place-items: center;
+  width: 42px;
+  height: 52px;
+  border-radius: 8px 8px 14px 14px;
+  font-weight: 800;
+  background: #ffffff10;
+  border: 1px solid #ffffff22;
+  position: relative;
+}
+.cup.safe { background: linear-gradient(180deg, #1d5a3e, #123827); border-color: #3fd18c88; }
+.cup.poison { background: linear-gradient(180deg, #6a1326, #3a0a15); border-color: #ff456088; }
+.cup.cur { outline: 3px solid var(--gold); outline-offset: 2px; }

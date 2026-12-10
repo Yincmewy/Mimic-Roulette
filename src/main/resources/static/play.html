@@ -1,0 +1,648 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f080d">
+<title>拟态酒馆 · 入座</title>
+<link rel="stylesheet" href="/assets/common.css">
+<style>
+  main { max-width: 520px; margin: 0 auto; padding: 16px 16px calc(24px + env(safe-area-inset-bottom)); }
+  section { display: flex; flex-direction: column; gap: 12px; }
+
+  /* ---- 入座 / 等待 / 提示 ---- */
+  .center-page { min-height: 86vh; justify-content: center; text-align: center; }
+  .center-page h1 { font-size: 34px; }
+  .room-tag { font-size: 15px; }
+  .room-tag b { font-size: 22px; letter-spacing: 4px; color: var(--gold); }
+  #joinForm { display: flex; flex-direction: column; gap: 10px; text-align: left; }
+  #joinForm .input { font-size: 18px; padding: 12px 14px; }
+  .nickname-row { display: flex; gap: 8px; }
+  #randomName { flex: 1; text-align: center; }
+  #joinForm .name-stat, .name-credit { text-align: center; font-size: 12px; }
+  #generateBtn { background: #ffc107; border-color: #ffc107; color: #231a08; }
+  .waiting-glass { font-size: 64px; animation: sway 2.4s ease-in-out infinite; }
+  @keyframes sway { 50% { transform: rotate(-10deg) translateY(-4px); } }
+
+  /* ---- 对局 ---- */
+  .hud { display: flex; align-items: center; gap: 10px; }
+  .hud .cd { font-size: 26px; margin-left: auto; }
+  .drinks { display: flex; gap: 12px; font-size: 14px; flex-wrap: wrap; }
+  .banner { padding: 10px 12px; border-radius: 10px; background: #1f1230; border-left: 4px solid var(--violet); font-size: 14px; min-height: 1.5em; }
+  .banner:empty { display: none; }
+
+  .seats { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .seat {
+    text-align: left;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: var(--panel);
+    border: 2px solid var(--line);
+    position: relative;
+    min-height: 86px;
+  }
+  .seat .name { font-weight: 800; display: flex; gap: 6px; align-items: baseline; overflow-wrap: anywhere; }
+  .seat .no { color: var(--muted); font-size: 12px; }
+  .seat .meta { font-size: 12px; color: var(--muted); }
+  .seat .tags { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 4px; }
+  .seat.me { background: linear-gradient(180deg, #3a1630, var(--panel)); }
+  .seat.turn { border-color: var(--gold); box-shadow: 0 0 16px #ffc86155; }
+  .seat.selected { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .seat.selected::after { content: "🎯"; position: absolute; right: 8px; top: 6px; }
+  .seat.dead { opacity: .45; filter: grayscale(.8); }
+  button.seat { cursor: pointer; color: inherit; font: inherit; }
+  button.seat:disabled { cursor: default; }
+
+  .panel h3 { font-size: 16px; margin-bottom: 10px; }
+  .panel.my-turn { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold), 0 0 24px #ffc86133; }
+  .items { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 12px; }
+  .item { display: flex; flex-direction: column; align-items: flex-start; gap: 0; text-align: left; padding: 8px 10px; }
+  .item .ico { font-size: 20px; }
+  .item small { color: var(--muted); font-weight: 400; font-size: 11px; }
+  .swap-pick { display: flex; flex-wrap: wrap; gap: 6px; margin: -4px 0 12px; }
+  .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .intel { color: var(--gold); font-weight: 700; }
+
+  .chats { max-height: 170px; overflow: auto; display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
+  .chats .who { color: var(--accent); font-weight: 700; }
+  .chats .mine .who { color: var(--violet); }
+  #chatOptions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  #chatOptions .btn { padding: 6px 10px; }
+
+  .dead-note { text-align: center; padding: 18px; }
+
+  /* ---- 结算 ---- */
+  .result-title { font-size: 38px; }
+  .reveal { display: grid; gap: 8px; text-align: left; }
+  .reveal div { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 10px; background: var(--panel-2); }
+
+  #peekOv .card { font-size: 20px; }
+  #peekOv .big { font-size: 56px; margin: 8px 0; }
+  #accuseOv h2 { font-size: 28px; }
+  #accuseOv .cd { font-size: 40px; }
+</style>
+</head>
+<body>
+<div class="net" id="net" hidden></div>
+<main>
+  <!-- 入座 -->
+  <section id="join" class="center-page" hidden>
+    <h1 class="title-neon">拟态酒馆</h1>
+    <div class="room-tag muted" id="roomInfo"></div>
+    <form id="joinForm" class="card">
+      <label class="muted">房间号
+        <input class="input" id="roomInput" inputmode="numeric" maxlength="4" autocomplete="off" style="width:100%;letter-spacing:6px">
+      </label>
+      <h2 style="text-align:center">网易MC名称生成器</h2>
+      <div class="nickname-row">
+        <input class="input" id="randomName" aria-label="随机酒桌昵称" readonly>
+        <button class="btn" id="copyBtn" type="button" disabled>复制</button>
+      </div>
+      <button class="btn block" id="generateBtn" type="button">点我生成随机昵称</button>
+      <button class="btn ghost block" id="shareBtn" type="button">分享这个网站</button>
+      <div class="name-stat muted" id="stat"></div>
+      <button class="btn primary big block" id="btnJoin" disabled>用这个昵称入座</button>
+      <div class="muted" id="joinMsg" style="min-height:1.4em;color:var(--poison)"></div>
+    </form>
+    <p class="name-credit muted">离线词库版 · 数据来源 redstonestudio.top/wymc-name<br>Version 0.0.1 · Copyright © 2025 红石块工作室</p>
+  </section>
+
+  <!-- 等待开局 -->
+  <section id="wait" class="center-page" hidden>
+    <div class="waiting-glass">🍷</div>
+    <h1 class="title-neon" id="waitName"></h1>
+    <p class="room-tag muted">房间 <b id="waitRoom"></b></p>
+    <div class="card">
+      <div style="font-size:18px;font-weight:800" id="waitCount"></div>
+      <div class="muted">已入座，等待房主开局…</div>
+    </div>
+    <p class="muted" style="font-size:13px">开局后座位会随机打乱，其中潜伏着 AI。保持本页打开。</p>
+  </section>
+
+  <!-- 对局 -->
+  <section id="game" hidden>
+    <div class="hud">
+      <span class="badge" id="gState"></span>
+      <span class="muted" id="gRound"></span>
+      <span class="cd" id="gCd"></span>
+    </div>
+    <div class="drinks" id="gDrinks"></div>
+    <div class="banner" id="banner"></div>
+    <div class="seats" id="seats"></div>
+    <div class="muted" style="font-size:12px;margin-top:-4px">点选其他玩家作为敬酒 / 手铐 / 拍桌的目标</div>
+
+    <div class="card panel" id="panel"></div>
+    <div class="card" id="auditPanel" hidden>
+      <h3>酒保对账</h3>
+      <p id="auditQuestion"></p>
+      <div id="voteButtons" class="row"></div>
+      <div id="auditLog"></div>
+    </div>
+
+    <div class="card">
+      <div class="row" style="margin-bottom:6px">
+        <h3 style="font-size:15px">酒桌闲聊</h3>
+        <span class="grow"></span>
+        <button class="btn danger" id="btnAccuse" style="padding:6px 12px"></button>
+      </div>
+      <div class="chats" id="chats"></div>
+      <div id="chatOptions" role="group" aria-label="预设发言"></div>
+    </div>
+  </section>
+
+  <!-- 结算 -->
+  <section id="over" class="center-page" hidden>
+    <h1 class="title-neon result-title" id="overTitle"></h1>
+    <p class="muted" id="overSub"></p>
+    <div class="reveal" id="overSeats"></div>
+    <div id="finalAudits"></div>
+    <a class="btn primary big block" href="/" style="text-align:center;text-decoration:none" id="btnHome">回到首页</a>
+  </section>
+
+  <!-- 断开提示 -->
+  <section id="notice" class="center-page" hidden>
+    <h1 class="title-neon" id="noticeTitle"></h1>
+    <p class="muted" id="noticeText"></p>
+    <button class="btn violet big" id="btnRetry" hidden>在本设备重新连接</button>
+    <a class="btn ghost" href="/" style="text-decoration:none">回到首页</a>
+  </section>
+</main>
+
+<div class="overlay" id="peekOv" hidden>
+  <div class="card">
+    <div class="muted">👁 窥视镜：当前这杯是</div>
+    <div class="big" id="peekResult"></div>
+    <div class="muted" style="font-size:13px">只有你知道。要不要骗别人喝？</div>
+  </div>
+</div>
+
+<div class="overlay" id="accuseOv" hidden>
+  <div class="card shake">
+    <h2 class="title-neon">🖐 拍桌揭面！</h2>
+    <p id="accuseText" style="font-size:18px"></p>
+    <div class="cd" id="accuseCd"></div>
+  </div>
+</div>
+
+<script src="/assets/common.js"></script>
+<script>
+const { $, esc, api, Conn, ITEMS, STATES, patch, seatName, describe, hearts, toast, fx, vibrate, storeGet, storeSet } = Mimic;
+const REASONS = {
+  all_ai_eliminated: '所有 AI 都被揪了出来',
+  last_human_standing: '最后一名真人笑到了最后',
+  all_human_eliminated: '真人全部倒在了酒桌上'
+};
+
+const P = {
+  roomId: (new URLSearchParams(location.search).get('room') || '').trim(),
+  nickname: '', conn: null, snap: null, chats: [], banner: '',
+  target: null, swapOpen: false, accuse: null, over: null
+};
+const keyOf = roomId => `mimic:${roomId}`;
+
+function show(view) {
+  for (const id of ['join', 'wait', 'game', 'over', 'notice']) $('#' + id).hidden = id !== view;
+}
+
+function notice(title, text, retry = false) {
+  $('#noticeTitle').textContent = title;
+  $('#noticeText').textContent = text;
+  $('#btnRetry').hidden = !retry;
+  show('notice');
+}
+
+// ---------- 入座 ----------
+let wordBank;
+let candidate = null;
+let candidateRoom;
+let drawVersion = 0;
+let joining = false;
+
+async function words() {
+  if (!wordBank) {
+    wordBank = fetch('/assets/nickname-words.json').then(async response => {
+      if (!response.ok) throw new Error('词库加载失败，请重试');
+      const lists = await response.json();
+      const a = lists.adjectiveList.length, n = lists.nounList.length, v = lists.verbList.length;
+      $('#stat').textContent = `形容词 ${a} × 名词 ${n} × 动词 ${v} = ${(a * n * v).toLocaleString('zh-CN')} 种组合`;
+      return lists;
+    }).catch(error => { wordBank = null; throw error; });
+  }
+  return wordBank;
+}
+
+async function drawName() {
+  const room = /^\d{4}$/.test(P.roomId) ? P.roomId : '';
+  candidateRoom = room;
+  const version = ++drawVersion;
+  candidate = null;
+  $('#randomName').value = '';
+  $('#btnJoin').disabled = $('#copyBtn').disabled = $('#generateBtn').disabled = true;
+  try {
+    const lists = await words();
+    let next;
+    if (room) {
+      next = await api('POST', `/api/rooms/${room}/nicknames/random`);
+    } else {
+      const pick = list => list[Math.floor(Math.random() * list.length)];
+      next = { nickname: pick(lists.adjectiveList) + pick(lists.nounList) + pick(lists.verbList) };
+    }
+    if (version !== drawVersion) return;
+    candidate = next;
+    $('#randomName').value = next.nickname;
+    $('#copyBtn').disabled = false;
+    $('#btnJoin').disabled = !next.nameProof;
+  } catch (error) {
+    if (version === drawVersion) $('#joinMsg').textContent = error.message;
+  } finally {
+    if (version === drawVersion) $('#generateBtn').disabled = false;
+  }
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const field = document.createElement('textarea');
+    field.value = text;
+    field.style.cssText = 'position:fixed;top:0;left:-9999px';
+    document.body.appendChild(field);
+    field.select();
+    try { return document.execCommand('copy'); }
+    finally { field.remove(); }
+  }
+}
+
+$('#generateBtn').onclick = () => { $('#joinMsg').textContent = ''; drawName(); };
+$('#copyBtn').onclick = async () => {
+  if (candidate) toast(await copyText(candidate.nickname) ? '名称已复制到剪贴板！' : '请长按昵称复制');
+};
+$('#shareBtn').onclick = async () => {
+  const url = new URL('/play.html', location.origin);
+  if (/^\d{4}$/.test(P.roomId)) url.searchParams.set('room', P.roomId);
+  toast(await copyText(url.href) ? '分享链接已复制' : '请复制浏览器地址分享');
+};
+
+async function showJoin(message = '') {
+  show('join');
+  $('#roomInput').value = P.roomId;
+  $('#joinMsg').textContent = message;
+  $('#roomInfo').textContent = '';
+  const room = /^\d{4}$/.test(P.roomId) ? P.roomId : '';
+  if (candidateRoom !== room) drawName();
+  if (!room) return;
+  try {
+    const info = await api('GET', `/api/rooms/${room}`);
+    if (P.roomId !== room) return;
+    $('#roomInfo').innerHTML = info.joinable
+      ? `房间 <b>${P.roomId}</b> · 真人 ${info.humanJoined}/${info.humanSlots}`
+      : `房间 <b>${P.roomId}</b> · ${info.state === 'LOBBY' ? '已满' : '游戏已开始'}`;
+  } catch (e) {
+    if (P.roomId === room) $('#roomInfo').textContent = e.message;
+  }
+}
+
+$('#roomInput').oninput = () => {
+  P.roomId = $('#roomInput').value.trim();
+  showJoin();
+};
+
+$('#joinForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  P.roomId = $('#roomInput').value.trim();
+  if (joining) return;
+  if (!/^\d{4}$/.test(P.roomId)) return void ($('#joinMsg').textContent = '房间号是 4 位数字');
+  if (candidateRoom !== P.roomId || !candidate?.nameProof) return;
+  joining = true;
+  $('#btnJoin').disabled = $('#roomInput').disabled = $('#generateBtn').disabled = true;
+  try {
+    const d = await api('POST', `/api/rooms/${P.roomId}/join`, candidate);
+    const saved = { token: d.playerToken, nickname: d.nickname };
+    storeSet(keyOf(P.roomId), saved);
+    history.replaceState(null, '', `?room=${P.roomId}`);
+    candidateRoom = undefined;
+    connect(saved);
+  } catch (err) {
+    $('#joinMsg').textContent = err.message;
+    if (err.code === 'NICKNAME_TAKEN' || err.code === 'BAD_REQUEST') await drawName();
+  } finally {
+    joining = false;
+    $('#roomInput').disabled = $('#generateBtn').disabled = false;
+    $('#btnJoin').disabled = !candidate?.nameProof;
+  }
+});
+
+// ---------- 连接 ----------
+function connect(saved) {
+  P.conn?.stop();
+  P.nickname = saved.nickname;
+  P.conn = new Conn(P.roomId, saved.token, {
+    onMessage,
+    onStatus: st => {
+      $('#net').hidden = st === 'open' || st === 'closed';
+      $('#net').textContent = st === 'connecting' ? '连接中…' : '断线重连中…';
+    },
+    onFatal: code => {
+      $('#peekOv').hidden = $('#accuseOv').hidden = true;
+      if (code === 4002) {
+        notice('已在别处登录', '同一个座位在另一个页面打开了，本页已断开。', true);
+      } else if (code === 4003) {
+        storeSet(keyOf(P.roomId), null);
+        notice('房间已解散', '这桌酒局已经散场了。');
+      } else {
+        storeSet(keyOf(P.roomId), null);
+        showJoin('座位已失效（入座后太久未连接，或服务器重启），请重新入座');
+      }
+    }
+  });
+  P.conn.open();
+}
+
+$('#btnRetry').onclick = () => {
+  const saved = storeGet(keyOf(P.roomId));
+  if (saved) connect(saved);
+};
+
+function me() {
+  return P.snap?.you?.seatId ?? null;
+}
+
+function onMessage(m) {
+  patch(P.snap, m);
+  const p = m.payload || {};
+  switch (m.event) {
+    case 'audit_result':
+      toast(Mimic.auditResult(p));
+      break;
+    case 'room_snapshot':
+      P.snap = p;
+      P.chats = [...(p.recentChats || [])];
+      break;
+    case 'chat_broadcast':
+      P.chats.push(p);
+      if (P.chats.length > 60) P.chats.shift();
+      break;
+    case 'error':
+      toast(p.message, 'bad');
+      break;
+    case 'peek_result':
+      showPeek(p.result);
+      break;
+    case 'round_started':
+      P.over = null;
+      P.swapOpen = false;
+      break;
+    case 'turn_started':
+      P.swapOpen = false;
+      if (p.seatId === me()) {
+        vibrate([80, 60, 80]);
+        toast('轮到你了！', 'good');
+      }
+      break;
+    case 'action_result':
+      if (p.drinkerSeat === me() && p.drinkResult === 'poison') {
+        fx('poison');
+        vibrate(300);
+      }
+      break;
+    case 'accuse_started':
+      P.accuse = p;
+      vibrate(120);
+      break;
+    case 'accuse_result':
+      P.accuse = null;
+      fx(p.success ? 'glitch' : 'poison');
+      break;
+    case 'game_over':
+      P.over = p;
+      break;
+  }
+  const text = describe(m, id => seatName(P.snap, id));
+  if (text) P.banner = text;
+  render();
+}
+
+function showPeek(result) {
+  $('#peekResult').textContent = result === 'poison' ? '☠ 毒酒' : '🍹 安全酒';
+  $('#peekResult').style.color = result === 'poison' ? 'var(--poison)' : 'var(--safe)';
+  $('#peekOv').hidden = false;
+  clearTimeout(P.peekTimer);
+  P.peekTimer = setTimeout(() => { $('#peekOv').hidden = true; }, 3500);
+}
+$('#peekOv').onclick = () => { $('#peekOv').hidden = true; };
+
+// ---------- 渲染 ----------
+function render() {
+  const snap = P.snap;
+  if (!snap) return;
+  if (snap.state === 'LOBBY') {
+    show('wait');
+    $('#waitName').textContent = snap.seats.find(seat => seat.seatId === me())?.nickname ?? P.nickname;
+    $('#waitRoom').textContent = P.roomId;
+    const l = snap.lobby;
+    $('#waitCount').textContent = l ? `真人 ${l.humanJoined} / ${l.humanSlots}` : '';
+  } else if (snap.state === 'GAME_OVER') {
+    show('over');
+    renderOver(snap);
+  } else {
+    show('game');
+    renderGame(snap);
+  }
+  const accusing = snap.state === 'ACCUSE_FREEZE' && P.accuse;
+  $('#accuseOv').hidden = !accusing;
+  if (accusing) {
+    $('#accuseText').textContent = `${seatName(snap, P.accuse.accuserSeat)} 指认 ${seatName(snap, P.accuse.targetSeat)} 是 AI！`;
+  }
+}
+
+function renderGame(snap) {
+  const myId = me();
+  const mine = snap.seats.find(s => s.seatId === myId);
+  const alive = !!mine?.alive;
+  const audit = snap.state === 'AUDIT_VOTE' && snap.audit;
+  $('#auditPanel').hidden = !audit && !snap.auditHistory?.length;
+  $('#auditLog').innerHTML = Mimic.auditHistory(snap.auditHistory);
+  $('#auditQuestion').textContent = audit ? `${snap.auditCaption || ''} 你信刚才行动的 ${audit.topic.actorSeat + 1} 号吗？` : '';
+  const choice = snap.you?.auditChoice;
+  $('#voteButtons').innerHTML = audit && alive ? ['TRUST','DOUBT'].map(v =>
+    `<button class="btn violet" data-vote="${v}" ${choice ? 'disabled' : ''}>${v === 'TRUST' ? '我信' : '我怀疑'}${choice === v ? ' · 已投' : ''}</button>`).join('') : '';
+  const myTurn = alive && snap.state === 'PLAYER_TURN' && snap.currentTurnSeat === myId;
+  const target = snap.seats.find(s => s.seatId === P.target && s.alive && s.seatId !== myId);
+  if (!target) P.target = null;
+
+  $('#gState').textContent = myTurn ? '轮到你' : STATES[snap.state] || snap.state;
+  $('#gRound').textContent = snap.round ? `第 ${snap.round} 轮` : '';
+  const d = snap.drinks;
+  $('#gDrinks').innerHTML = d?.total
+    ? `<span>剩 <b>${d.remaining}</b> 杯</span><span style="color:var(--safe)">安全 ${d.safeLeft}</span><span style="color:var(--poison)">毒 ${d.poisonLeft}</span>${d.currentDoubled ? '<span style="color:var(--gold)">🔥 当前杯加倍</span>' : ''}`
+    : '';
+  $('#banner').textContent = P.banner;
+
+  $('#seats').innerHTML = snap.seats.map(s => {
+    const isMe = s.seatId === myId;
+    const tags = [];
+    if (isMe) tags.push('<span class="tag human">我</span>');
+    if (s.revealed) tags.push(`<span class="tag ${s.revealed}">${s.revealed === 'ai' ? '已揭面 AI' : '真人'}</span>`);
+    if (s.handcuffed) tags.push('<span class="tag warn">⛓</span>');
+    if (s.isTyping) tags.push('<span class="tag">输入中…</span>');
+    if (!s.alive) tags.push('<span class="tag bad">出局</span>');
+    const cls = ['seat', isMe ? 'me' : '', snap.currentTurnSeat === s.seatId ? 'turn' : '',
+      P.target === s.seatId ? 'selected' : '', s.alive ? '' : 'dead'].join(' ');
+    const disabled = isMe || !s.alive ? 'disabled' : '';
+    return `<button class="${cls}" data-seat="${s.seatId}" ${disabled}>
+      <div class="name"><span class="no">${s.seatId + 1}号</span>${esc(s.nickname)}</div>
+      ${hearts(s.hp, s.maxHp)}
+      <div class="meta">道具 ${s.itemCount}${s.accuseUsed ? ' · 已拍桌' : ''}</div>
+      <div class="tags">${tags.join('')}</div>
+    </button>`;
+  }).join('');
+
+  renderPanel(snap, { myTurn, alive, target });
+
+  const left = snap.you?.accuseLeft ?? 0;
+  const btn = $('#btnAccuse');
+  btn.textContent = left > 0 ? `🖐 拍桌揭面${target ? ` ${target.seatId + 1}号` : ''}` : '拍桌机会已用';
+  btn.disabled = !alive || left === 0 || snap.state !== 'PLAYER_TURN';
+
+  $('#chats').innerHTML = P.chats.length
+    ? P.chats.map(c => `<div class="${c.seatId === myId ? 'mine' : ''}"><span class="who">${esc(seatName(snap, c.seatId))}</span>：${esc(Mimic.chatText(c))}</div>`).join('')
+    : '<span class="muted">还没人说话，带个节奏？</span>';
+  $('#chats').scrollTop = $('#chats').scrollHeight;
+  $('#chatOptions').innerHTML = (snap.you?.chatOptions || []).map(option =>
+    `<button class="btn" data-phrase="${esc(option.phraseId)}">${esc(Mimic.chatText(option, option.targetSeat ?? P.target))}</button>`
+  ).join('');
+  tick();
+}
+
+function renderPanel(snap, { myTurn, alive, target }) {
+  const panel = $('#panel');
+  panel.classList.toggle('my-turn', myTurn);
+  if (!alive) {
+    panel.innerHTML = '<div class="dead-note"><div style="font-size:40px">🥀</div><b>你已倒在酒桌上</b><div class="muted">留下来看看谁是 AI 吧</div></div>';
+    return;
+  }
+
+  const items = snap.you?.items || [];
+  const intel = (snap.you?.knowledge || [])
+    .filter(k => k.cupOffset === 0)
+    .map(k => `<div class="intel">👁 你偷看过：当前这杯是${k.result === 'poison' ? '☠ 毒酒' : '安全酒'}（调包后可能失效）</div>`).join('');
+  const itemBtns = items.length
+    ? items.map(i => `<button class="btn item" data-item="${esc(i)}" ${myTurn ? '' : 'disabled'}>
+        <span><span class="ico">${ITEMS[i]?.icon || '?'}</span> ${ITEMS[i]?.name || esc(i)}</span><small>${ITEMS[i]?.hint || ''}</small>
+      </button>`).join('')
+    : '<span class="muted">没有道具</span>';
+
+  let swap = '';
+  if (myTurn && P.swapOpen) {
+    const n = snap.drinks?.remaining || 0;
+    const opts = [];
+    for (let i = 1; i < n; i++) opts.push(`<button class="btn" data-swap="${i}">后面第 ${i} 杯</button>`);
+    swap = `<div class="swap-pick">${opts.join('') || '<span class="muted">只剩一杯，无法调包</span>'}</div>`;
+  }
+
+  const head = myTurn
+    ? '<h3>🍷 轮到你了，先用道具，再决定这杯给谁</h3>'
+    : `<h3 class="muted">${snap.state === 'PLAYER_TURN' ? `等待 ${esc(seatName(snap, snap.currentTurnSeat))} 行动…` : esc(STATES[snap.state] || '')}</h3>`;
+
+  panel.innerHTML = `${head}${intel}
+    <div class="items">${itemBtns}</div>${swap}
+    <div class="actions">
+      <button class="btn primary big" data-act="drink" ${myTurn ? '' : 'disabled'}>自己干了</button>
+      <button class="btn violet big" data-act="toast" ${myTurn && target ? '' : 'disabled'}>${target ? `敬给 ${target.seatId + 1}号` : '先选目标'}</button>
+    </div>`;
+}
+
+function renderOver(snap) {
+  $('#finalAudits').innerHTML = Mimic.auditHistory(snap.auditHistory);
+  const seats = P.over?.seats || snap.seats.map(s => ({ ...s, camp: s.revealed }));
+  const winner = P.over?.winner || null;
+  const mine = seats.find(s => s.seatId === me());
+  $('#overTitle').textContent = winner == null ? '游戏结束' : winner === 'human' ? '🎉 真人胜利' : '🎭 AI 胜利';
+  $('#overSub').textContent = [REASONS[P.over?.reason], mine ? (mine.alive ? '你活到了最后' : '你倒在了酒桌上') : '']
+    .filter(Boolean).join(' · ');
+  $('#overSeats').innerHTML = seats.map(s => `<div>
+      <b>${s.seatId + 1}号 ${esc(s.nickname)}</b>${s.seatId === me() ? '<span class="tag human">我</span>' : ''}
+      <span class="tag ${s.camp}">${s.camp === 'ai' ? 'AI 拟态客' : '真人'}</span>
+      <span class="grow"></span>
+      ${s.alive ? hearts(s.hp, 3) : '<span class="tag bad">出局</span>'}
+    </div>`).join('');
+}
+
+function tick() {
+  if (!P.snap || !P.conn) return;
+  const left = P.conn.left(P.snap.deadline);
+  const text = left == null ? '' : `${Math.ceil(left)}`;
+  $('#gCd').textContent = text;
+  $('#accuseCd').textContent = text;
+}
+setInterval(tick, 200);
+
+// ---------- 交互 ----------
+$('#game').addEventListener('click', e => {
+  const vote = e.target.closest('[data-vote]')?.dataset.vote;
+  if (vote && P.snap.audit) {
+    if (P.conn.send('audit_vote', { auditId: P.snap.audit.auditId, choice: vote })) {
+      P.conn.send('sync_request', {});
+    }
+    return;
+  }
+  const seat = e.target.closest('[data-seat]');
+  if (seat) {
+    const id = Number(seat.dataset.seat);
+    P.target = P.target === id ? null : id;
+    return render();
+  }
+
+  const swapBtn = e.target.closest('[data-swap]');
+  if (swapBtn) {
+    P.swapOpen = false;
+    P.conn.send('use_item', { itemType: 'swap', swapIndex: Number(swapBtn.dataset.swap) });
+    return;
+  }
+
+  const item = e.target.closest('[data-item]')?.dataset.item;
+  if (item) {
+    if (item === 'swap') {
+      P.swapOpen = !P.swapOpen;
+      return render();
+    }
+    if (item === 'handcuff') {
+      if (P.target == null) return toast('先点选要铐住的玩家');
+      P.conn.send('use_item', { itemType: 'handcuff', targetSeat: P.target });
+      return;
+    }
+    P.conn.send('use_item', { itemType: item });
+    return;
+  }
+
+  const act = e.target.closest('[data-act]')?.dataset.act;
+  if (act === 'drink') P.conn.send('player_action', { action: 'DRINK_SELF' });
+  if (act === 'toast' && P.target != null) P.conn.send('player_action', { action: 'TOAST_OTHER', targetSeat: P.target });
+});
+
+$('#btnAccuse').onclick = () => {
+  if (P.target == null) return toast('先点选你怀疑是 AI 的玩家');
+  const name = seatName(P.snap, P.target);
+  if (confirm(`确定拍桌指认 ${name} 是 AI？\n猜错会被灌双倍毒酒（-2 血），全场只有一次机会。`)) {
+    P.conn.send('accuse_ai', { targetSeat: P.target });
+  }
+};
+
+$('#chatOptions').addEventListener('click', e => {
+  const id = e.target.closest('[data-phrase]')?.dataset.phrase;
+  const option = P.snap?.you?.chatOptions.find(o => o.phraseId === id);
+  if (option) {
+    P.conn.send('chat_message', { phraseId: id, targetSeat: option.targetSeat ?? P.target });
+  }
+});
+
+$('#btnHome').onclick = () => storeSet(keyOf(P.roomId), null);
+
+// ---------- 启动 ----------
+const saved = /^\d{4}$/.test(P.roomId) ? storeGet(keyOf(P.roomId)) : null;
+if (saved?.token) connect(saved);
+else showJoin();
+</script>
+</body>
+</html>

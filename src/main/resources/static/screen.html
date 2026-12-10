@@ -1,0 +1,454 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>拟态酒馆 · 大屏</title>
+<link rel="stylesheet" href="/assets/common.css">
+<style>
+  main { min-height: 100vh; padding: 20px clamp(16px, 3vw, 40px); }
+  section { max-width: 1400px; margin: 0 auto; }
+
+  /* ---- 建房 ---- */
+  #setup { min-height: 80vh; display: grid; place-items: center; }
+  #setup .card { width: min(100%, 440px); text-align: center; }
+  #setup h1 { font-size: 44px; margin-bottom: 4px; }
+  #setup .row { justify-content: center; margin: 24px 0 8px; }
+
+  /* ---- 大厅 ---- */
+  #lobby { display: grid; grid-template-columns: minmax(300px, 460px) 1fr; gap: 24px; align-items: start; }
+  @media (max-width: 860px) { #lobby { grid-template-columns: 1fr; } }
+  .qr-card { text-align: center; }
+  .room-no { font-size: clamp(48px, 7vw, 84px); font-weight: 900; letter-spacing: 12px; line-height: 1.1; }
+  #qr { background: #fff; border-radius: 16px; padding: 12px; margin: 14px auto; width: min(100%, 340px); aspect-ratio: 1; }
+  #qr svg { width: 100%; height: 100%; display: block; }
+  .join-url { word-break: break-all; font-size: 13px; }
+  .lan { margin-top: 12px; text-align: left; font-size: 13px; }
+  .lan .input { width: 100%; margin-top: 4px; }
+  .lan .warn { color: var(--gold); }
+  .lobby-seats { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; margin: 16px 0; }
+  .lobby-seat { display: flex; align-items: center; gap: 10px; padding: 14px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--line); font-weight: 700; font-size: 18px; }
+  .lobby-seat.empty { border-style: dashed; color: var(--muted); font-weight: 400; background: transparent; }
+  .lobby-seat.bot { border-color: #5b3a8c; color: #cdb6ff; background: #24163a; }
+  .counter { font-size: 22px; font-weight: 800; }
+
+  /* ---- 对局 ---- */
+  .topbar { display: flex; flex-wrap: wrap; gap: 10px 22px; align-items: center; margin-bottom: 16px; font-size: 17px; }
+  .topbar .cd { font-size: 34px; min-width: 3ch; }
+  .stage { display: grid; grid-template-columns: 1fr minmax(280px, 360px); gap: 20px; }
+  @media (max-width: 1000px) { .stage { grid-template-columns: 1fr; } }
+
+  .table {
+    display: grid;
+    grid-template-columns: 1fr minmax(260px, 1.3fr) 1fr;
+    grid-template-areas: ". s0 ." "s3 c s1" ". s2 .";
+    gap: 16px;
+    align-items: center;
+  }
+  .p0 { grid-area: s0; } .p1 { grid-area: s1; } .p2 { grid-area: s2; } .p3 { grid-area: s3; }
+  .center {
+    grid-area: c;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    text-align: center;
+    padding: 24px;
+    background: radial-gradient(circle, #3a1630 0%, #1a0b16 70%);
+    border: 2px solid #5a2448;
+    box-shadow: 0 0 60px #ff3d6e22 inset, 0 0 40px #0008;
+  }
+  .center .cups { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 10px 0; }
+  .center .doubled { color: var(--gold); font-weight: 800; }
+
+  .seat {
+    position: relative;
+    padding: 14px 16px;
+    border-radius: 16px;
+    background: var(--panel);
+    border: 2px solid var(--line);
+    transition: border-color .2s, box-shadow .2s, opacity .2s;
+    min-height: 120px;
+  }
+  .seat .name { font-size: 20px; font-weight: 800; display: flex; gap: 8px; align-items: center; }
+  .seat .no { color: var(--muted); font-size: 14px; }
+  .seat .hearts { font-size: 22px; }
+  .seat .items { font-size: 20px; letter-spacing: 4px; min-height: 28px; }
+  .seat .tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+  .seat.turn { border-color: var(--gold); box-shadow: 0 0 0 2px var(--gold), 0 0 32px #ffc86155; }
+  .seat.is-ai { background: linear-gradient(180deg, #2a1745, var(--panel)); }
+  .seat.dead { opacity: .45; filter: grayscale(.8); }
+  .seat.dead::after { content: "出局"; position: absolute; right: 14px; top: 12px; color: var(--poison); font-weight: 900; transform: rotate(8deg); }
+  .typing-dots::after { content: "…"; animation: blink 1s infinite; }
+  @keyframes blink { 50% { opacity: .2; } }
+
+  .banner { margin-top: 18px; padding: 14px 18px; border-radius: 12px; background: #1f1230; border-left: 4px solid var(--violet); font-size: 20px; font-weight: 700; min-height: 1.5em; }
+
+  aside .card { margin-bottom: 14px; }
+  aside h3 { font-size: 15px; margin-bottom: 8px; color: var(--muted); }
+  .feed, .chats { display: flex; flex-direction: column; gap: 6px; max-height: 32vh; overflow: auto; font-size: 14px; }
+  .feed div:first-child { color: var(--text); font-weight: 700; }
+  .feed div { color: var(--muted); }
+  .chats .who { color: var(--accent); font-weight: 700; }
+
+  #accuseOv .card { border-color: var(--accent); }
+  #accuseOv h2 { font-size: 34px; }
+  #accuseOv .cd { font-size: 48px; }
+  #overOv h2 { font-size: 40px; margin-bottom: 14px; }
+  .reveal { display: grid; gap: 8px; margin: 16px 0; text-align: left; }
+  .reveal div { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 10px; background: var(--panel-2); }
+</style>
+</head>
+<body>
+<div class="net" id="net" hidden></div>
+<main>
+  <!-- 建房 -->
+  <section id="setup">
+    <div class="card">
+      <h1 class="title-neon">拟态酒馆</h1>
+      <p class="muted">4 人圆桌 · 真人扫码入座 · AI 潜伏其中</p>
+      <div class="row">
+        <label>AI 拟态客
+          <select class="input" id="aiCount"><option value="1">1 名</option><option value="2">2 名</option></select>
+        </label>
+      </div>
+      <button class="btn primary big block" id="btnCreate">开一桌</button>
+    </div>
+  </section>
+
+  <!-- 大厅 -->
+  <section id="lobby" hidden>
+    <div class="card qr-card">
+      <div class="muted">房间号</div>
+      <div class="room-no" id="roomNo"></div>
+      <div id="qr"></div>
+      <div class="muted">手机扫码入座</div>
+      <div class="join-url muted" id="joinUrl"></div>
+      <div class="lan">
+        <label class="muted">二维码地址（手机需能访问）
+          <input class="input" id="joinBase" spellcheck="false">
+        </label>
+        <div class="warn" id="lanWarn" hidden>当前是 localhost，手机扫码打不开。请改成电脑的局域网 IP，例如 http://192.168.1.23:8080</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row">
+        <h2>等待入座</h2>
+        <span class="grow"></span>
+        <span class="counter" id="humanCount"></span>
+      </div>
+      <div class="lobby-seats" id="lobbySeats"></div>
+      <div class="row">
+        <label>AI 名额
+          <select class="input" id="cfgAi"><option value="1">1 名</option><option value="2">2 名</option></select>
+        </label>
+        <span class="grow"></span>
+        <button class="btn primary big" id="btnStart" disabled>开局</button>
+      </div>
+      <p class="muted" id="startHint"></p>
+    </div>
+  </section>
+
+  <!-- 对局 -->
+  <section id="game" hidden>
+    <div class="topbar">
+      <span class="title-neon" style="font-weight:900">拟态酒馆</span>
+      <span class="muted">房间 <b id="gRoom"></b></span>
+      <span id="gRound"></span>
+      <span class="badge" id="gState"></span>
+      <span class="cd" id="gCd"></span>
+      <span class="grow"></span>
+      <span id="gDrinks"></span>
+    </div>
+    <div class="stage">
+      <div>
+        <div class="table" id="table"></div>
+        <div class="banner" id="banner"></div>
+      </div>
+      <aside>
+        <div class="card"><h3>旁白</h3><div class="feed" id="feed"></div></div>
+        <div class="card" id="screenAudit" hidden><h3>酒保对账</h3><div id="screenQuestion"></div><div id="screenAuditLog"></div></div>
+        <div class="card" id="screenLines" hidden><h3>拟态客旁白</h3><div id="stageLines"></div></div>
+        <div class="card"><h3>酒桌闲聊</h3><div class="chats" id="chats"></div></div>
+      </aside>
+    </div>
+  </section>
+</main>
+
+<div class="overlay" id="accuseOv" hidden>
+  <div class="card shake">
+    <h2 class="title-neon">🖐 拍桌揭面！</h2>
+    <p id="accuseText" style="font-size:22px"></p>
+    <div class="cd" id="accuseCd"></div>
+  </div>
+</div>
+
+<div class="overlay" id="overOv" hidden>
+  <div class="card">
+    <h2 class="title-neon" id="overTitle"></h2>
+    <div class="muted" id="overReason"></div>
+    <div class="reveal" id="overSeats"></div>
+    <button class="btn primary big block" id="btnAgain">再开一桌</button>
+  </div>
+</div>
+
+<script src="/vendor/qrcode.min.js"></script>
+<script src="/assets/common.js"></script>
+<script>
+const { $, esc, api, Conn, ITEMS, STATES, patch, seatName, describe, hearts, toast, fx, storeGet, storeSet } = Mimic;
+const STORE_KEY = 'mimic:screen';
+const REASONS = {
+  all_ai_eliminated: '所有 AI 都被揪了出来',
+  last_human_standing: '最后一名真人笑到了最后',
+  all_human_eliminated: '真人全部倒在了酒桌上'
+};
+
+const S = { roomId: null, conn: null, snap: null, chats: [], feed: [], banner: '', accuse: null, over: null, qrUrl: null };
+
+function show(view) {
+  for (const id of ['setup', 'lobby', 'game']) $('#' + id).hidden = id !== view;
+}
+
+// ---------- 连接 ----------
+function connect(roomId, screenKey) {
+  S.conn?.stop();
+  Object.assign(S, { roomId, snap: null, chats: [], feed: [], banner: '', accuse: null, over: null });
+  S.conn = new Conn(roomId, screenKey, {
+    onMessage,
+    onStatus: st => {
+      $('#net').hidden = st === 'open';
+      $('#net').textContent = st === 'connecting' ? '连接中…' : st === 'reconnecting' ? '断线重连中…' : '已断开';
+    },
+    onFatal: code => {
+      storeSet(STORE_KEY, null);
+      toast(code === 4003 ? '房间已解散' : '房间已失效，请重新开桌', 'bad');
+      $('#overOv').hidden = true;
+      show('setup');
+    }
+  });
+  S.conn.open();
+}
+
+function onMessage(m) {
+  patch(S.snap, m);
+  const p = m.payload || {};
+  switch (m.event) {
+    case 'audit_result':
+      toast(Mimic.auditResult(p));
+      break;
+    case 'ai_thought':
+      if (S.snap?.godView) S.snap.godView.aiThoughts = [...(S.snap.godView.aiThoughts || []).slice(-9), p];
+      break;
+    case 'room_snapshot':
+      S.snap = p;
+      S.chats = [...(p.recentChats || [])];
+      break;
+    case 'chat_broadcast':
+      S.chats.push(p);
+      if (S.chats.length > 60) S.chats.shift();
+      break;
+    case 'error':
+      toast(p.message, 'bad');
+      break;
+    case 'round_started':
+      S.over = null;
+      break;
+    case 'action_result':
+      if (p.drinkResult === 'poison') fx('poison');
+      break;
+    case 'accuse_started':
+      S.accuse = p;
+      break;
+    case 'accuse_result':
+      S.accuse = null;
+      fx(p.success ? 'glitch' : 'poison');
+      break;
+    case 'game_over':
+      S.over = p;
+      break;
+  }
+  const text = describe(m, id => seatName(S.snap, id));
+  if (text) {
+    S.banner = text;
+    S.feed.unshift(text);
+    S.feed.length = Math.min(S.feed.length, 40);
+  }
+  render();
+}
+
+// ---------- 渲染 ----------
+function render() {
+  const snap = S.snap;
+  if (!snap) return;
+  if (snap.state === 'LOBBY') {
+    show('lobby');
+    renderLobby(snap);
+  } else {
+    show('game');
+    renderGame(snap);
+  }
+  renderOverlays(snap);
+}
+
+function joinBase() {
+  return ($('#joinBase').value.trim() || location.origin).replace(/\/$/, '');
+}
+
+function renderQr() {
+  const url = `${joinBase()}/play.html?room=${S.roomId}`;
+  const host = (() => { try { return new URL(url).hostname; } catch { return ''; } })();
+  $('#lanWarn').hidden = !['localhost', '127.0.0.1', '[::1]'].includes(host);
+  $('#joinUrl').textContent = url;
+  if (S.qrUrl === url) return;
+  S.qrUrl = url;
+  const qr = qrcode(0, 'M');
+  qr.addData(url);
+  qr.make();
+  $('#qr').innerHTML = qr.createSvgTag({ cellSize: 6, margin: 2, scalable: true });
+}
+
+function renderLobby(snap) {
+  $('#roomNo').textContent = S.roomId;
+  renderQr();
+  const { humanJoined, humanSlots } = snap.lobby || { humanJoined: 0, humanSlots: 0 };
+  const aiCount = 4 - humanSlots;
+  $('#humanCount').textContent = `真人 ${humanJoined} / ${humanSlots}`;
+  $('#cfgAi').value = String(aiCount);
+
+  const cells = snap.seats.map(s =>
+    `<div class="lobby-seat"><span class="dot ${s.connected ? 'on' : 'off'}"></span>${esc(s.nickname)}</div>`);
+  for (let i = snap.seats.length; i < humanSlots; i++) cells.push('<div class="lobby-seat empty">等待扫码…</div>');
+  for (let i = 0; i < aiCount; i++) cells.push('<div class="lobby-seat bot">🎭 神秘酒客（AI）</div>');
+  $('#lobbySeats').innerHTML = cells.join('');
+
+  const fill = 4 - humanJoined;
+  const ok = fill >= 1 && fill <= 2;
+  $('#btnStart').disabled = !ok;
+  $('#btnStart').textContent = ok && fill !== aiCount ? `开局（${fill} 名 AI 补位）` : '开局';
+  $('#startHint').textContent = humanJoined < 2 ? '至少需要 2 名真人入座。' : '开局后座位会随机打乱，AI 混在其中。';
+}
+
+function renderGame(snap) {
+  $('#screenAudit').hidden = !snap.audit && !snap.auditHistory?.length;
+  $('#screenQuestion').textContent = snap.audit ? `${snap.auditCaption || ''} 你信 ${snap.audit.topic.actorSeat + 1} 号吗？` : '';
+  $('#screenAuditLog').innerHTML = Mimic.auditHistory(snap.auditHistory);
+  const lines = snap.godView?.aiThoughts || [];
+  $('#screenLines').hidden = !lines.length;
+  $('#stageLines').textContent = lines.slice(-3).map(l => `${l.seatId + 1}号 · ${l.text}`).join('　');
+  $('#gRoom').textContent = S.roomId;
+  $('#gRound').textContent = snap.round ? `第 ${snap.round} 轮` : '';
+  $('#gState').textContent = STATES[snap.state] || snap.state;
+  const d = snap.drinks;
+  $('#gDrinks').innerHTML = d?.total
+    ? `剩 <b>${d.remaining}</b> 杯 · <span style="color:var(--safe)">安全 ${d.safeLeft}</span> · <span style="color:var(--poison)">毒 ${d.poisonLeft}</span>`
+    : '';
+
+  const god = snap.godView || {};
+  const seats = snap.seats.map(s => {
+    const camp = god.camps?.[s.seatId];
+    const items = (god.seatItems?.[s.seatId] || []).map(i => `<span title="${ITEMS[i]?.name || i}">${ITEMS[i]?.icon || '?'}</span>`).join('');
+    const tags = [];
+    if (camp === 'ai') tags.push('<span class="tag ai">AI</span>');
+    if (s.revealed) tags.push(`<span class="tag ${s.revealed}">${s.revealed === 'ai' ? '已揭面' : '已证清白'}</span>`);
+    if (s.handcuffed) tags.push('<span class="tag warn">⛓ 手铐</span>');
+    if (!s.connected && camp !== 'ai') tags.push('<span class="tag bad">离线</span>');
+    if (s.accuseUsed) tags.push('<span class="tag">已拍桌</span>');
+    if (s.isTyping) tags.push('<span class="tag typing-dots">输入中</span>');
+    const cls = ['seat', `p${s.seatId}`,
+      snap.currentTurnSeat === s.seatId ? 'turn' : '',
+      camp === 'ai' ? 'is-ai' : '', s.alive ? '' : 'dead'].join(' ');
+    return `<div class="${cls}">
+      <div class="name"><span class="no">${s.seatId + 1}号</span>${esc(s.nickname)}</div>
+      ${hearts(s.hp, s.maxHp)}
+      <div class="items">${items || '<span class="muted" style="font-size:13px;letter-spacing:0">无道具</span>'}</div>
+      <div class="tags">${tags.join('')}</div>
+    </div>`;
+  });
+
+  const queue = god.drinksQueue || [];
+  const cups = queue.map((c, i) => `<span class="cup ${c} ${i === 0 ? 'cur' : ''}">${c === 'poison' ? '☠' : ''}</span>`).join('');
+  const center = `<div class="center"><div>
+      <div class="muted">${snap.state === 'ROUND_INTRO' ? '荷官正在洗牌…' : '酒杯队列（左起为当前杯）'}</div>
+      <div class="cups">${cups || '<span class="muted">空</span>'}</div>
+      ${d?.currentDoubled ? '<div class="doubled">🔥 当前杯已被加倍</div>' : ''}
+    </div></div>`;
+
+  $('#table').innerHTML = seats.join('') + center;
+  $('#banner').textContent = S.banner;
+  $('#feed').innerHTML = S.feed.map(t => `<div>${esc(t)}</div>`).join('');
+  $('#chats').innerHTML = S.chats.length
+    ? S.chats.map(c => `<div><span class="who">${esc(seatName(snap, c.seatId))}</span>：${esc(Mimic.chatText(c))}</div>`).join('')
+    : '<span class="muted">还没人说话</span>';
+  const chatBox = $('#chats');
+  chatBox.scrollTop = chatBox.scrollHeight;
+  tick();
+}
+
+function renderOverlays(snap) {
+  const accusing = snap.state === 'ACCUSE_FREEZE' && S.accuse;
+  $('#accuseOv').hidden = !accusing;
+  if (accusing) {
+    $('#accuseText').textContent = `${seatName(snap, S.accuse.accuserSeat)} 指认 ${seatName(snap, S.accuse.targetSeat)} 是 AI！`;
+  }
+
+  const over = snap.state === 'GAME_OVER';
+  $('#overOv').hidden = !over;
+  if (over) {
+    const seats = S.over?.seats || snap.seats.map(s => ({ ...s, camp: s.revealed }));
+    const winner = S.over?.winner;
+    $('#overTitle').textContent = winner ? (winner === 'human' ? '🎉 真人阵营胜利' : '🎭 AI 阵营胜利') : '游戏结束';
+    $('#overReason').textContent = REASONS[S.over?.reason] || '';
+    $('#overSeats').innerHTML = seats.map(s => `<div>
+        <b>${s.seatId + 1}号 ${esc(s.nickname)}</b>
+        <span class="tag ${s.camp}">${s.camp === 'ai' ? 'AI 拟态客' : '真人'}</span>
+        <span class="grow"></span>
+        ${s.alive ? hearts(s.hp, 3) : '<span class="tag bad">出局</span>'}
+      </div>`).join('');
+  }
+}
+
+function tick() {
+  if (!S.snap || !S.conn) return;
+  const left = S.conn.left(S.snap.deadline);
+  const text = left == null ? '' : `${Math.ceil(left)}`;
+  $('#gCd').textContent = text;
+  $('#accuseCd').textContent = text;
+}
+setInterval(tick, 200);
+
+// ---------- 交互 ----------
+$('#btnCreate').onclick = async () => {
+  try {
+    const d = await api('POST', '/api/rooms', { aiCount: Number($('#aiCount').value) });
+    storeSet(STORE_KEY, { roomId: d.roomId, screenKey: d.screenKey });
+    connect(d.roomId, d.screenKey);
+  } catch (e) {
+    toast(e.message, 'bad');
+  }
+};
+
+$('#cfgAi').onchange = () => S.conn?.send('host_config', { aiCount: Number($('#cfgAi').value) });
+$('#btnStart').onclick = () => S.conn?.send('host_start', { fillWithAi: true });
+
+$('#joinBase').onchange = () => {
+  storeSet('mimic:joinBase', $('#joinBase').value.trim() || null);
+  if (S.roomId) renderQr();
+};
+
+$('#btnAgain').onclick = () => {
+  S.conn?.stop();
+  storeSet(STORE_KEY, null);
+  S.snap = null;
+  $('#overOv').hidden = true;
+  show('setup');
+};
+
+// ---------- 启动：刷新后回到原房间 ----------
+$('#joinBase').value = storeGet('mimic:joinBase') || location.origin;
+const saved = storeGet(STORE_KEY);
+if (saved?.roomId && saved?.screenKey) connect(saved.roomId, saved.screenKey);
+else show('setup');
+</script>
+</body>
+</html>
