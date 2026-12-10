@@ -15,9 +15,12 @@ import { playBgm, sfx } from './audio'
 import { ERROR_TEXT } from './types'
 import type {
   ActionResultPayload,
+  AuditResultPayload,
   ChatEntry,
+  ChatPhraseId,
   GameOverPayload,
   ItemType,
+  NicknameTicket,
   Role,
   Snapshot,
 } from './types'
@@ -39,6 +42,7 @@ export interface FX {
   glitch: number
   accuse: { targetSeat: number; success: boolean } | null
   banner: string
+  auditFx: AuditResultPayload | null // 对账结果浮层
 }
 
 interface GameStore {
@@ -57,7 +61,7 @@ interface GameStore {
 
   // 流程
   createRoomAsScreen: (aiCount: number) => Promise<boolean>
-  joinAsPlayer: (roomId: string, nickname: string) => Promise<{ ok: boolean; msg?: string }>
+  joinAsPlayer: (roomId: string, ticket: NicknameTicket) => Promise<{ ok: boolean; msg?: string }>
   reconnect: () => boolean
   restoreSession: () => boolean
   requestSync: () => void
@@ -65,8 +69,8 @@ interface GameStore {
   hostConfig: (n: number) => void
   hostStart: () => void
   // 对局
-  sendChat: (content: string) => void
-  sendTyping: (typing: boolean) => void
+  sendPhrase: (phraseId: ChatPhraseId, targetSeat?: number) => void
+  vote: (choice: 'TRUST' | 'DOUBT') => void
   act: (action: 'DRINK_SELF' | 'TOAST_OTHER', targetSeat?: number) => void
   useItem: (item: ItemType, targetSeat?: number, swapIndex?: number) => void
   accuse: (targetSeat: number) => void
@@ -74,11 +78,12 @@ interface GameStore {
   // FX 清理
   clearAccuse: () => void
   clearBanner: () => void
+  clearAuditFx: () => void
   clearError: () => void
 }
 
 function fxOf(partial: Partial<FX>): FX {
-  return { redFlash: 0, shake: 0, glitch: 0, accuse: null, banner: '', ...partial }
+  return { redFlash: 0, shake: 0, glitch: 0, accuse: null, banner: '', auditFx: null, ...partial }
 }
 
 export const useGame = create<GameStore>((set, get) => {
@@ -178,12 +183,20 @@ export const useGame = create<GameStore>((set, get) => {
       }
     },
     onChatBroadcast(p) {
-      if (p.seatId >= 0) {
-        set((st) => ({ chat: [...st.chat.slice(-80), p] }))
-        sfx.pop()
-      } else {
-        set((st) => ({ chat: [...st.chat.slice(-80), p] }))
-      }
+      set((st) => ({ chat: [...st.chat.slice(-80), p] }))
+      if (p.seatId >= 0) sfx.pop()
+    },
+    onAuditStarted() {
+      sfx.slam()
+      set({ fx: fxOf({ banner: '🍸 酒保对账：你信这位行动者吗？10 秒暗票' }) })
+    },
+    onAuditCaption(p) {
+      // 酒保开场白：快照 auditCaption 会带；此处仅提示音
+      void p
+    },
+    onAuditResult(p) {
+      sfx.ice()
+      set({ fx: fxOf({ auditFx: p }) })
     },
     onTypingChanged(p) {
       set((st) => {
@@ -271,15 +284,15 @@ export const useGame = create<GameStore>((set, get) => {
       return true
     },
 
-    async joinAsPlayer(roomId, nickname) {
-      const res = await joinRoom(roomId, nickname)
+    async joinAsPlayer(roomId, ticket) {
+      const res = await joinRoom(roomId, ticket)
       if (!res.ok) {
         set({ errorToast: ERROR_TEXT[res.error.code] })
         return { ok: false, msg: ERROR_TEXT[res.error.code] }
       }
       saveToken(roomId, res.data.playerToken)
-      saveSession({ roomId, role: 'player', nickname })
-      set({ role: 'player', roomId, nickname, mySeatId: res.data.seatId })
+      saveSession({ roomId, role: 'player', nickname: res.data.nickname })
+      set({ role: 'player', roomId, nickname: res.data.nickname, mySeatId: res.data.seatId })
       transport.connect(roomId, res.data.playerToken)
       playBgm('lobby')
       return { ok: true }
@@ -318,14 +331,14 @@ export const useGame = create<GameStore>((set, get) => {
       transport.send({ event: 'host_start', payload: { fillWithAi: true } })
     },
 
-    sendChat(content) {
-      const c = content.trim().slice(0, 40)
-      if (!c) return
-      transport.send({ event: 'chat_message', payload: { content: c } })
+    sendPhrase(phraseId, targetSeat) {
+      transport.send({ event: 'chat_message', payload: { phraseId, targetSeat } })
     },
 
-    sendTyping(typing) {
-      transport.send({ event: 'typing', payload: { typing } })
+    vote(choice) {
+      const audit = get().snapshot?.audit
+      if (!audit) return
+      transport.send({ event: 'audit_vote', payload: { auditId: audit.auditId, choice } })
     },
 
     act(action, targetSeat) {
@@ -353,6 +366,10 @@ export const useGame = create<GameStore>((set, get) => {
 
     clearBanner() {
       set((st) => ({ fx: { ...st.fx, banner: '' } }))
+    },
+
+    clearAuditFx() {
+      set((st) => ({ fx: { ...st.fx, auditFx: null } }))
     },
 
     clearError() {

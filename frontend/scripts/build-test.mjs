@@ -11,5 +11,6 @@ await build({
   outfile: '.tmp/selftest.cjs',
   target: 'node20',
   logLevel: 'warning',
+  define: { 'import.meta.env': '{}' },
 })
 console.log('bundled → .tmp/selftest.cjs')

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect } from 'react'
 import { useGame } from '../store'
 import { ITEM_META, ITEM_ORDER } from '../items'
 import { A } from '../assets'
@@ -7,6 +7,7 @@ import DrinkRoulette from '../components/DrinkRoulette'
 import SeatCard from '../components/SeatCard'
 import ChatPanel from '../components/ChatPanel'
 import TurnTimer from '../components/TurnTimer'
+import { AuditVotePanel, AuditHistoryPanel } from '../components/AuditPanel'
 
 const SELECT_HINT: Record<string, string> = {
   toast: '👆 选择要敬酒的对象',
@@ -23,8 +24,6 @@ export default function TablePage() {
   const act = useGame((s) => s.act)
   const useItem = useGame((s) => s.useItem)
   const accuse = useGame((s) => s.accuse)
-  const sendTyping = useGame((s) => s.sendTyping)
-  const typingTimer = useRef<number | null>(null)
 
   // 屏幕常亮
   useEffect(() => {
@@ -72,16 +71,6 @@ export default function TablePage() {
     else if (selectTarget === 'accuse') accuse(seatId)
   }
 
-  const onType = (v: string) => {
-    if (typingTimer.current) return
-    sendTyping(true)
-    typingTimer.current = window.setTimeout(() => {
-      sendTyping(false)
-      typingTimer.current = null
-    }, 2500)
-    void v
-  }
-
   return (
     <div className="h-full flex flex-col px-3 py-3 gap-2.5 max-w-md mx-auto scene-ui">
       <div className="flex items-center justify-between">
@@ -90,6 +79,9 @@ export default function TablePage() {
       </div>
 
       <DrinkRoulette />
+
+      {/* 酒保对账投票（AUDIT_VOTE） */}
+      {snapshot.auditEnabled && <AuditVotePanel />}
 
       {snapshot.state === 'ROUND_INTRO' && (
         <div className="panel px-3 py-2 text-center text-[12px]" style={{ borderColor: 'var(--gold)', color: 'var(--gold)' }}>
@@ -123,9 +115,12 @@ export default function TablePage() {
         ))}
       </div>
 
+      {/* 对账记录 */}
+      {snapshot.auditEnabled && <AuditHistoryPanel />}
+
       {/* 聊天室 */}
       <div className="flex-1 min-h-0">
-        <ChatPanel onType={onType} />
+        <ChatPanel />
       </div>
 
       {/* 底部操作区 */}

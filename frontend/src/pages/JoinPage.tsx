@@ -1,32 +1,51 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useGame } from '../store'
-import { getRoom } from '../api'
+import { getRoom, randomNickname } from '../api'
 import { A } from '../assets'
+import type { NicknameTicket } from '../types'
 
-/** 入口页：玩家扫码入座（按房间号）/ 大屏房主开房（二维码 + 上帝视角） */
+/** 入口页：玩家抽签入座（服务端发昵称+凭证）/ 大屏房主开房（二维码 + 上帝视角） */
 export default function JoinPage({ presetRoomId }: { presetRoomId?: string }) {
   const joinAsPlayer = useGame((s) => s.joinAsPlayer)
   const createRoomAsScreen = useGame((s) => s.createRoomAsScreen)
   const busy = useGame((s) => s.busy)
   const [mode, setMode] = useState<'player' | 'screen'>(presetRoomId ? 'player' : 'screen')
   const [roomId, setRoomId] = useState(presetRoomId ?? '')
-  const [nickname, setNickname] = useState('')
-  const [aiCount, setAiCount] = useState(1)
+  const [ticket, setTicket] = useState<NicknameTicket | null>(null)
+  const [ticketLoading, setTicketLoading] = useState(false)
+  const [aiCount, setAiCount] = useState(2) // 玩家规则：默认 2 真人 + 2 AI
   const [err, setErr] = useState('')
+
+  // 深链接带房间号（扫码）→ 自动抽取昵称
+  useEffect(() => {
+    if (presetRoomId && mode === 'player') void rollTicket(presetRoomId)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [presetRoomId])
+
+  const rollTicket = async (rid: string) => {
+    setTicketLoading(true)
+    setErr('')
+    const res = await randomNickname(rid)
+    setTicketLoading(false)
+    if (res.ok) setTicket(res.data)
+    else setErr(res.error.message)
+  }
 
   const joinPlayer = async () => {
     setErr('')
-    const name = nickname.trim() || '酒馆常客'
     const rid = roomId.trim()
     if (!rid) return setErr('请输入 4 位房间号')
+    if (!ticket) return setErr('请先抽取昵称')
     const info = await getRoom(rid)
     if (!info.ok) return setErr(info.error.message)
     if (!info.data.joinable) return setErr('房间已满或对局已开始')
-    const res = await joinAsPlayer(rid, name)
+    const res = await joinAsPlayer(rid, ticket)
     if (res.ok) {
       location.hash = '#/lobby'
     } else {
       setErr(res.msg ?? '入座失败')
+      // 重名时重新抽一个
+      if (res.msg?.includes('昵称')) void rollTicket(rid)
     }
   }
 
@@ -66,7 +85,10 @@ export default function JoinPage({ presetRoomId }: { presetRoomId?: string }) {
               className={`flex-1 py-2.5 text-[13px] font-semibold transition-colors ${
                 mode === m ? 'text-white' : ''
               }`}
-              style={{ background: mode === m ? 'linear-gradient(135deg,#ff2e63,#c81e4e)' : 'transparent', color: mode === m ? '#fff' : 'var(--text-dim)' }}
+              style={{
+                background: mode === m ? 'linear-gradient(135deg,#ff2e63,#c81e4e)' : 'transparent',
+                color: mode === m ? '#fff' : 'var(--text-dim)',
+              }}
               onClick={() => setMode(m)}
             >
               {label}
@@ -88,6 +110,9 @@ export default function JoinPage({ presetRoomId }: { presetRoomId?: string }) {
                     +
                   </button>
                 </div>
+              </div>
+              <div className="text-[11px] mt-2" style={{ color: 'var(--text-dim)' }}>
+                {aiCount === 2 ? '2 真人 + 2 AI · 开启酒保对账' : '3 真人 + 1 AI · 经典模式'}
               </div>
             </div>
             <button className="btn btn-primary w-full py-3.5 text-base" onClick={startScreen} disabled={busy}>
@@ -113,15 +138,20 @@ export default function JoinPage({ presetRoomId }: { presetRoomId?: string }) {
             </div>
             <div>
               <div className="text-[11px] mb-1 tracking-widest" style={{ color: 'var(--text-dim)' }}>
-                昵称
+                酒保为你起的化名（同房唯一）
               </div>
-              <input
-                className="input"
-                value={nickname}
-                onChange={(e) => setNickname(e.target.value.slice(0, 8))}
-                placeholder="熬夜冠军"
-                maxLength={8}
-              />
+              <div className="flex gap-2">
+                <div className="panel flex-1 px-3 py-2.5 text-center text-[14px] font-semibold truncate">
+                  {ticketLoading ? '摇签中…' : ticket?.nickname ?? '——'}
+                </div>
+                <button
+                  className="btn btn-ghost px-3 text-[12px] shrink-0"
+                  disabled={!roomId.trim() || ticketLoading}
+                  onClick={() => void rollTicket(roomId.trim())}
+                >
+                  🎲 换一个
+                </button>
+              </div>
             </div>
             <button className="btn btn-primary w-full py-3.5 text-base" onClick={joinPlayer} disabled={busy}>
               🍸 入座开喝

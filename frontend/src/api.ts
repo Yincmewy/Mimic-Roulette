@@ -1,5 +1,5 @@
-// ── REST 层：建房 / 查房 / 入座。Mock 模式下走本地模拟，联调时走真实后端。──
-import type { ApiResponse, CreateRoomData, JoinData, RoomInfo } from './types'
+// ── REST 层：建房 / 查房 / 抽昵称 / 入座。Mock 模式下走本地模拟，联调时走真实后端。──
+import type { ApiResponse, CreateRoomData, JoinData, NicknameTicket, RoomInfo } from './types'
 
 /** VITE_USE_MOCK=false 切真实后端（dev 环境 .env.local 或命令行均可） */
 export const USE_MOCK = (import.meta.env.VITE_USE_MOCK as string | undefined) !== 'false'
@@ -8,7 +8,12 @@ const BASE = '' // 联调走 vite 代理（/api → :8080）；跨域部署时�
 /** Mock 房间注册表（与 MockTransport 共享同一房间） */
 export const mockRegistry: Record<
   string,
-  { aiCount: number; joined: number; started?: boolean; names?: Record<number, string> }
+  {
+    aiCount: number
+    joined: number
+    started?: boolean
+    names?: Record<number, string>
+  }
 > = {}
 
 let mockRoomCounter = 1000
@@ -30,7 +35,7 @@ export async function createRoom(aiCount: number): Promise<ApiResponse<CreateRoo
       data: {
         roomId,
         screenKey: `s_mock_${roomId}`,
-        joinUrl: `${location.origin}/#/join/${roomId}`,
+        joinUrl: `${location.origin}/join/${roomId}`,
       },
     }
   }
@@ -48,36 +53,73 @@ export async function getRoom(roomId: string): Promise<ApiResponse<RoomInfo>> {
       ok: true,
       data: {
         roomId,
-        state: 'LOBBY',
-        humanSlots: 3,
+        state: r.started ? 'PLAYER_TURN' : 'LOBBY',
+        humanSlots: 4 - r.aiCount,
         humanJoined: r.joined,
-        joinable: !r.started && r.joined < 3,
+        joinable: !r.started && r.joined < 4 - r.aiCount,
       },
     }
   }
   return http<RoomInfo>(`/api/rooms/${roomId}`)
 }
 
-export async function joinRoom(roomId: string, nickname: string): Promise<ApiResponse<JoinData>> {
-  const name = nickname.trim().slice(0, 8)
-  if (!name) return { ok: false, error: { code: 'BAD_REQUEST', message: '昵称不能为空' } }
+// ── 昵称抽签（协议 2.3：先抽签名昵称，再原样提交入座）────────────────────
+const ADJ = ['狂笑的', '神秘的', '微醺的', '熬夜的', '清醒的', '迷路的', '假装的', '摇滚的']
+const NOUN = ['蛇', '猫头鹰', '狐狸', '树懒', '乌鸦', '水獭', '野猫', '企鹅']
+const VERB = ['写散文', '数星星', '调鸡尾酒', '算概率', '看热闹', '熬大夜', '打节拍', '装无辜']
+
+function randomOf<T>(arr: T[]): T {
+  return arr[Math.floor(Math.random() * arr.length)]
+}
+
+function genMockNickname(roomId: string): NicknameTicket {
+  const r = mockRegistry[roomId]
+  const used = new Set(Object.values(r?.names ?? {}))
+  let nickname = ''
+  for (let i = 0; i < 30; i++) {
+    const cand = `${randomOf(ADJ)}${randomOf(NOUN)}${randomOf(VERB)}`
+    if (!used.has(cand)) {
+      nickname = cand
+      break
+    }
+  }
+  if (!nickname) nickname = `${randomOf(ADJ)}${randomOf(NOUN)}${randomOf(VERB)}`
+  return { nickname, nameProof: 'p'.repeat(43) }
+}
+
+export async function randomNickname(roomId: string): Promise<ApiResponse<NicknameTicket>> {
   if (USE_MOCK) {
     const r = mockRegistry[roomId]
     if (!r) return { ok: false, error: { code: 'ROOM_NOT_FOUND', message: '房间不存在' } }
-    if (r.joined >= 3) return { ok: false, error: { code: 'ROOM_FULL', message: '房间已满' } }
-    if (r.started) return { ok: false, error: { code: 'GAME_ALREADY_STARTED', message: '对局已开始' } }
+    return { ok: true, data: genMockNickname(roomId) }
+  }
+  return http<NicknameTicket>(`/api/rooms/${roomId}/nicknames/random`, { method: 'POST' })
+}
+
+export async function joinRoom(
+  roomId: string,
+  ticket: NicknameTicket,
+): Promise<ApiResponse<JoinData>> {
+  if (USE_MOCK) {
+    const r = mockRegistry[roomId]
+    if (!r) return { ok: false, error: { code: 'ROOM_NOT_FOUND', message: '房间不存在' } }
+    if (r.joined >= 4 - r.aiCount) return { ok: false, error: { code: 'ROOM_FULL', message: '房间已满' } }
+    if (r.started) return { ok: false, error: { code: 'GAME_ALREADY_STARTED', message: '游戏已开始' } }
+    const nickname = ticket.nickname.trim().slice(0, 12)
+    const taken = Object.values(r.names ?? {}).includes(nickname)
+    if (taken) return { ok: false, error: { code: 'NICKNAME_TAKEN', message: '昵称已被占用' } }
     const seatId = r.joined
     r.joined++
     r.names = r.names ?? {}
-    r.names[seatId] = name
+    r.names[seatId] = nickname
     return {
       ok: true,
-      data: { playerToken: `p_mock_${roomId}_${seatId}`, seatId },
+      data: { playerToken: `p_mock_${roomId}_${seatId}`, seatId, nickname },
     }
   }
   return http<JoinData>(`/api/rooms/${roomId}/join`, {
     method: 'POST',
-    body: JSON.stringify({ nickname: name }),
+    body: JSON.stringify(ticket),
   })
 }
 

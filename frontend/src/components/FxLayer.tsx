@@ -8,8 +8,10 @@ export default function FxLayer() {
   const glitch = useGame((s) => s.fx.glitch)
   const accuse = useGame((s) => s.fx.accuse)
   const banner = useGame((s) => s.fx.banner)
+  const auditFx = useGame((s) => s.fx.auditFx)
   const clearAccuse = useGame((s) => s.clearAccuse)
   const clearBanner = useGame((s) => s.clearBanner)
+  const clearAuditFx = useGame((s) => s.clearAuditFx)
 
   const [showPoison, setShowPoison] = useState(false)
   const [showReveal, setShowReveal] = useState(false)
@@ -49,6 +51,13 @@ export default function FxLayer() {
     const t = window.setTimeout(clearAccuse, 4200)
     return () => clearTimeout(t)
   }, [accuse, clearAccuse])
+
+  // 对账结果浮层 3.5s 自动关闭（常驻记录在 auditHistory）
+  useEffect(() => {
+    if (!auditFx) return
+    const t = window.setTimeout(clearAuditFx, 3500)
+    return () => clearTimeout(t)
+  }, [auditFx, clearAuditFx])
 
   return (
     <>
@@ -109,6 +118,24 @@ export default function FxLayer() {
             </div>
           </div>
         </>
+      )}
+
+      {/* 酒保对账结果浮层（3.5s 非阻塞，可继续操作） */}
+      {auditFx && (
+        <div className="absolute left-1/2 top-[18%] -translate-x-1/2 z-[97] pointer-events-none w-[320px] max-w-[92vw]">
+          <div className="resolve-banner panel px-4 py-3 text-center">
+            <div className="text-[12px] font-bold mb-1" style={{ color: 'var(--violet)' }}>
+              🍸 酒保对账结果 · 第 {auditFx.auditId} 次
+            </div>
+            <div className="text-[12px] mb-1" style={{ color: 'var(--text-dim)' }}>
+              亮票：[{auditFx.votes.map((v, i) => `${i + 1}号${{ TRUST: '信', DOUBT: '疑', ABSTAIN: '弃', OUT: '亡' }[v] ?? v}`).join(' ')}]
+            </div>
+            <div className="text-[14px] font-bold" style={{ color: 'var(--gold)' }}>
+              {auditFx.checkedSeats.map((id) => `${id + 1}号`).join('、')} 之中有{' '}
+              <span style={{ color: 'var(--accent)' }}>{auditFx.aiCount}</span> 个 AI
+            </div>
+          </div>
+        </div>
       )}
 
       {showBanner && (

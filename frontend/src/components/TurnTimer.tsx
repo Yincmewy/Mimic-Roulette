@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { remainingSeconds, useGame } from '../store'
 import { sfx } from '../audio'
 
-/** 倒计时：deadline + clockOffset（服务端时钟校准），≤5s 播放素材包滴答音 */
+/** 倒计时：deadline + clockOffset；回合 ≤5s 滴答；对账投票 10s 单独显示 */
 export default function TurnTimer() {
   const deadline = useGame((s) => s.snapshot?.deadline)
   const state = useGame((s) => s.snapshot?.state)
@@ -11,11 +11,12 @@ export default function TurnTimer() {
   const lastTick = useRef(0)
 
   useEffect(() => {
-    if (state !== 'PLAYER_TURN' || !deadline) return
+    if (state !== 'PLAYER_TURN' && state !== 'AUDIT_VOTE') return
+    if (!deadline) return
     const tick = () => {
       const v = remainingSeconds(deadline, offset)
       setLeft(v)
-      if (v > 0 && v <= 5 && v !== lastTick.current) {
+      if (state === 'PLAYER_TURN' && v > 0 && v <= 5 && v !== lastTick.current) {
         lastTick.current = v
         sfx.tick()
       }
@@ -25,13 +26,13 @@ export default function TurnTimer() {
     return () => clearInterval(t)
   }, [state, deadline, offset])
 
-  if (state !== 'PLAYER_TURN') return null
+  if (state !== 'PLAYER_TURN' && state !== 'AUDIT_VOTE') return null
 
-  const total = 25
+  const total = state === 'AUDIT_VOTE' ? 10 : 25
   const pct = Math.min(1, left / total)
   const r = 22
   const c = 2 * Math.PI * r
-  const color = left <= 5 ? 'var(--accent)' : 'var(--gold)'
+  const color = state === 'AUDIT_VOTE' ? 'var(--violet)' : left <= 5 ? 'var(--accent)' : 'var(--gold)'
 
   return (
     <div className="flex items-center gap-2">

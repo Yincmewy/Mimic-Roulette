@@ -8,7 +8,19 @@ import ResultPage from './pages/ResultPage'
 import FxLayer from './components/FxLayer'
 
 function useHashRoute(): string {
-  const [h, setH] = useState(() => location.hash)
+  const [h, setH] = useState(() => {
+    // 后端 joinUrl 为 {join-base-url}/{roomId}（如 http://host/join/8848，路径式）：
+    // 启动时归一化到 hash 路由并预填房间号
+    const m = location.pathname.match(/^\/join(?:\/(\d+))?\/?$/)
+    if (m && location.pathname !== '/') {
+      const id = m[1] ?? ''
+      history.replaceState(null, '', '/')
+      const target = `#/join${id ? '/' + id : ''}`
+      location.hash = target
+      return `join${id ? '/' + id : ''}`
+    }
+    return location.hash
+  })
   useEffect(() => {
     const f = () => setH(location.hash)
     window.addEventListener('hashchange', f)

@@ -4,6 +4,7 @@ import DrinkRoulette from '../components/DrinkRoulette'
 import SeatCard from '../components/SeatCard'
 import ChatPanel from '../components/ChatPanel'
 import TurnTimer from '../components/TurnTimer'
+import { AuditVotePanel, AuditHistoryPanel } from '../components/AuditPanel'
 
 /** 大屏上帝观战视角（仅 screenKey 持有者可进）：毒酒透视 + 阵营标记 + AI 内心 OS */
 export default function ScreenPage() {
@@ -50,6 +51,8 @@ export default function ScreenPage() {
           <TurnTimer />
         </div>
         <DrinkRoulette showQueue />
+        {snapshot.auditEnabled && <AuditVotePanel />}
+        {snapshot.auditEnabled && <AuditHistoryPanel />}
         <div className="grid grid-cols-2 gap-3 flex-1 content-start">
           {snapshot.seats.map((seat) => (
             <SeatCard key={seat.seatId} seat={seat} showCamp={!!god} />

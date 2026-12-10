@@ -1,34 +1,40 @@
 // ── 传输层 ──────────────────────────────────────────────────────────────────
-// MockTransport：本地完整状态机（协议 v1.0 全部事件），并通过 BroadcastChannel
-//               在多个浏览器标签页之间同步 —— 大屏 tab 当房主，玩家 tab 转发动作、
-//               接收广播，快照按各 tab 自己的视角裁剪（player 只见 you，screen 见 godView）。
+// MockTransport：本地完整状态机（协议 v1.0 全部事件，含酒保对账与预设短句），
+//               并通过 BroadcastChannel + localStorage 租约在多标签页间同步。
 // RawWSTransport：联调 Spring Boot 原生 WebSocket（token/reqId/seq/ping/关闭码/退避重连）。
 import { mockRegistry } from './api'
-import type {
-  AccuseResultPayload,
-  AccuseStartedPayload,
-  ActionResultPayload,
-  AiThoughtPayload,
-  ChatBroadcastPayload,
-  ChatEntry,
-  ClientEnvelope,
-  ClientEvent,
-  DrinkResult,
-  ErrorCode,
-  GameOverPayload,
-  GameState,
-  ItemType,
-  ItemUsedPayload,
-  PeekResultPayload,
-  RoundStartedPayload,
-  SeatPresencePayload,
-  SeatPublic,
-  ServerEnvelope,
-  Snapshot,
-  StateChangedPayload,
-  TurnStartedPayload,
-  TypingChangedPayload,
-  YouInfo,
+import {
+  PHRASE_CONTENT,
+  type AccuseResultPayload,
+  type AccuseStartedPayload,
+  type ActionResultPayload,
+  type AiThoughtPayload,
+  type AuditCaptionPayload,
+  type AuditChoice,
+  type AuditResultPayload,
+  type AuditStartedPayload,
+  type ChatBroadcastPayload,
+  type ChatEntry,
+  type ChatOption,
+  type ChatPhraseId,
+  type ClientEnvelope,
+  type ClientEvent,
+  type DrinkResult,
+  type ErrorCode,
+  type GameOverPayload,
+  type GameState,
+  type ItemType,
+  type ItemUsedPayload,
+  type PeekResultPayload,
+  type RoundStartedPayload,
+  type SeatPresencePayload,
+  type SeatPublic,
+  type ServerEnvelope,
+  type Snapshot,
+  type StateChangedPayload,
+  type TurnStartedPayload,
+  type TypingChangedPayload,
+  type YouInfo,
 } from './types'
 
 export interface Handlers {
@@ -41,6 +47,9 @@ export interface Handlers {
   onActionResult: (p: ActionResultPayload) => void
   onAccuseStarted: (p: AccuseStartedPayload) => void
   onAccuseResult: (p: AccuseResultPayload) => void
+  onAuditStarted: (p: AuditStartedPayload) => void
+  onAuditResult: (p: AuditResultPayload) => void
+  onAuditCaption: (p: AuditCaptionPayload) => void
   onChatBroadcast: (p: ChatBroadcastPayload) => void
   onTypingChanged: (p: TypingChangedPayload) => void
   onAiThought: (p: AiThoughtPayload) => void
@@ -63,29 +72,21 @@ export interface Transport {
 const TURN_MS = 25000
 const INTRO_MS = 3000
 const RESOLVE_MS = 3000
+const AUDIT_MS = 10000
 const FREEZE_MS = 4000
 const CUPS = 6
 const SAFE = 4
 const POISON = 2
 const MAX_HP = 3
+const AUDIT_EVERY_DRINKS = 2
+const MAX_AUDITS = 2
 
 const HUMAN_NAMES = ['熬夜冠军', '不加冰', '格瓦斯刺客', '清醒路人']
 const AI_NAMES = ['夜猫子', '微醺之魂', '伪装路人', '假面酒客']
-const AI_LINES = [
-  '这杯我闻着没问题，信我',
-  '别演我，刚看过是安全的',
-  '谁上一轮给我敬毒酒，我记着呢',
-  '哥们怎么不说话了，心虚了？',
-  '我赌下一杯是果酒',
-  '离谱，把毒酒留到最后是吧',
-]
-const HUMAN_LINES = [
-  '我反正坚定的果酒派',
-  '谁用调包了？坦白从宽',
-  '这轮配比有点阴间',
-  '我什么都没干，别看我',
-  '笑死，2号急了',
-  '先喝为敬是不可能的',
+const BARTENDER_LINES = [
+  '来，说句实话：刚才这位，你信还是不信？',
+  '酒保对账时间。刚才那杯，大家心里有数吗？',
+  '按老规矩，对个账：信他，还是怀疑他？',
 ]
 const AI_INNER = [
   '下一杯是毒酒，得骗个倒霉蛋喝掉',
@@ -95,6 +96,9 @@ const AI_INNER = [
   '手铐要用在威胁最大的人身上',
   '再熬两轮，真人就全倒了',
 ]
+
+/** 基础短句（始终可选，可全桌/可点名） */
+const BASE_PHRASES: ChatPhraseId[] = ['DARE_DRINK', 'TRUST_YOU', 'DOUBT_IT', 'WAIT_AND_SEE', 'YOUR_CALL']
 
 interface SeatSim {
   seatId: number
@@ -109,6 +113,8 @@ interface SeatSim {
   handcuffed: boolean
   accuseUsed: boolean
   revealed: 'human' | 'ai' | null
+  peekedThisCup: boolean
+  lastToast: { fromSeat: number; result: DrinkResult } | null
 }
 
 /** 房间裸状态：跨 tab 广播用，各 tab 按自己的视角裁剪成 Snapshot */
@@ -125,6 +131,12 @@ interface RawState {
   seats: SeatSim[]
   recentChats: ChatEntry[]
   aiThoughts: AiThoughtPayload[]
+  auditEnabled: boolean
+  audit: AuditStartedPayload | null
+  auditCaption: string | null
+  auditHistory: AuditResultPayload[]
+  votes: (AuditChoice | null)[]
+  auditPendingNext: { extra: boolean; actorSeat: number } | null
 }
 
 type ChannelMsg =
@@ -156,7 +168,7 @@ export class MockTransport implements Transport {
   private seats: SeatSim[] = []
   private phase: GameState = 'LOBBY'
   private round = 0
-  private turnSeat = 0
+  private turnSeat = -1
   private deadline = 0
   private remainingDrinks: DrinkResult[] = []
   private total = CUPS
@@ -169,11 +181,21 @@ export class MockTransport implements Transport {
   private recentChats: ChatEntry[] = []
   private aiThoughts: AiThoughtPayload[] = []
   private highlights: GameOverPayload['highlights'] = []
-  private userKnowledge: { round: number; cupOffset: number; result: DrinkResult; via: string }[] = []
+  private userKnowledge: { round: number; cupOffset: number; result: DrinkResult; via: ItemType }[] = []
   private timers: number[] = []
   private tickTimer: number | null = null
   private lastChatAt = new Map<number, number>()
   private turnRemainingOnFreeze = 0
+  private lastAction: ActionResultPayload | null = null
+  // 酒保对账
+  private auditEnabled = false
+  private auditSeq = 0
+  private drinksConsumed = 0
+  private audit: AuditStartedPayload | null = null
+  private auditCaption: string | null = null
+  private auditHistory: AuditResultPayload[] = []
+  private votes: (AuditChoice | null)[] = [null, null, null, null]
+  private auditPendingNext: { extra: boolean; actorSeat: number } | null = null
   // 跨标签页
   private channel: BroadcastChannel | null = null
   private isHost = false
@@ -199,14 +221,22 @@ export class MockTransport implements Transport {
     this.role = token.startsWith('s_') ? 'screen' : 'player'
     this.userSeat = this.role === 'player' ? Number(token.split('_').pop() ?? 0) : -1
     const reg = mockRegistry[roomId]
-    this.planSeats(reg?.aiCount ?? 1)
+    this.planSeats(reg?.aiCount ?? 2)
     this.phase = 'LOBBY'
     this.round = 0
+    this.turnSeat = -1
     this.winner = null
     this.recentChats = []
     this.aiThoughts = []
     this.highlights = []
     this.userKnowledge = []
+    this.audit = null
+    this.auditCaption = null
+    this.auditHistory = []
+    this.votes = [null, null, null, null]
+    this.auditPendingNext = null
+    this.drinksConsumed = 0
+    this.auditEnabled = (reg?.aiCount ?? 2) === 2
     this.seq = 0
     this.pending = []
     // 确定性主机选举：localStorage 租约（同步读，零竞态）
@@ -243,6 +273,8 @@ export class MockTransport implements Transport {
         handcuffed: false,
         accuseUsed: false,
         revealed: null,
+        peekedThisCup: false,
+        lastToast: null,
       }
     })
   }
@@ -263,7 +295,10 @@ export class MockTransport implements Transport {
 
   private writeLease() {
     try {
-      localStorage.setItem(this.leaseKey(), JSON.stringify({ uid: this.hostUid, role: this.role, ts: Date.now() } satisfies HostLease))
+      localStorage.setItem(
+        this.leaseKey(),
+        JSON.stringify({ uid: this.hostUid, role: this.role, ts: Date.now() } satisfies HostLease),
+      )
     } catch {
       /* 存储不可用则退化为单 tab */
     }
@@ -272,39 +307,33 @@ export class MockTransport implements Transport {
   private setupLease() {
     const lease = this.readLease()
     if (this.role === 'screen') {
-      // 大屏是权威：永远抢权并写入租约
       this.isHost = true
       this.writeLease()
     } else if (!lease || Date.now() - lease.ts > LEASE_TTL) {
-      // 无主 / 租约过期（上个 host 已关闭）→ 玩家上位（单人测试场景）
       this.isHost = true
       this.writeLease()
     } else {
-      // 租约新鲜（screen 或玩家 host 存活）→ 当 client
       this.isHost = false
     }
     this.electionResolved = true
-    // 心跳：host 续约；client 检测租约变化（大屏接管 / host 死亡）
     this.leaseTimer = window.setInterval(() => this.checkLease(), LEASE_BEAT)
   }
 
   private checkLease() {
     if (this.role === 'screen') {
-      this.writeLease() // screen 持续压制并续约
+      this.writeLease()
       return
     }
     const lease = this.readLease()
     if (this.isHost) {
       if (!lease || lease.uid !== this.hostUid) {
-        // 大屏写入新租约接管：玩家临时 host 让位，退回纯客户端
         this.isHost = false
         this.clearTimers()
         this.stopTick()
       } else {
-        this.writeLease() // 续约
+        this.writeLease()
       }
     } else if (!lease || Date.now() - lease.ts > LEASE_TTL) {
-      // host（大屏或玩家 host）死亡：上位接管
       this.isHost = true
       this.writeLease()
       this.startLocalGame()
@@ -317,7 +346,6 @@ export class MockTransport implements Transport {
       this.channel = new BroadcastChannel(`mimic-mock-${this.roomId}`)
       this.channel.onmessage = (e) => this.onChannelMsg(e.data as ChannelMsg)
       if (this.role === 'player') {
-        // 向 host 报到：注册座位与昵称（host 用 applyRemoteJoin 处理）
         const reg = mockRegistry[this.roomId]
         const myName = reg?.names?.[this.userSeat] ?? '我'
         this.channel.postMessage({
@@ -329,7 +357,7 @@ export class MockTransport implements Transport {
       }
     } catch {
       this.channel = null
-      this.isHost = true // 不支持 BroadcastChannel 的环境退化为单 tab 本地运行
+      this.isHost = true
     }
   }
 
@@ -386,11 +414,11 @@ export class MockTransport implements Transport {
 
   private applyRemoteJoin(m: { seatId: number; nickname: string; role: 'player' | 'screen' }) {
     if (m.role !== 'player') return
-    if (this.phase !== 'LOBBY') return // 开局后不接纳（GAME_ALREADY_STARTED）
+    if (this.phase !== 'LOBBY') return
     if (m.seatId < 0 || m.seatId > 3) return
     this.remoteSeats.add(m.seatId)
     const reg = mockRegistry[this.roomId]
-    this.planSeats(reg?.aiCount ?? 1)
+    this.planSeats(reg?.aiCount ?? 2)
     const s = this.seats[m.seatId]
     if (s) {
       s.nickname = m.nickname
@@ -411,7 +439,6 @@ export class MockTransport implements Transport {
     } else if (this.electionResolved) {
       this.channel.postMessage({ type: 'client', event: ev, seatId: this.userSeat } satisfies ChannelMsg)
     } else {
-      // 选举未决：排队，等 host-alive 或自立后再发
       this.pending.push(ev)
     }
   }
@@ -423,24 +450,15 @@ export class MockTransport implements Transport {
         if (this.role !== 'screen' || this.phase !== 'LOBBY') return false
         mockRegistry[this.roomId].aiCount = Math.max(1, Math.min(2, ev.payload.aiCount))
         this.planSeats(mockRegistry[this.roomId].aiCount)
+        this.auditEnabled = mockRegistry[this.roomId].aiCount === 2
         this.emitSnapshot()
         return true
       case 'host_start':
         if (this.role !== 'screen' || this.phase !== 'LOBBY') return false
         this.startGame()
         return true
-      case 'chat_message': {
-        const content = String(ev.payload.content ?? '').trim().slice(0, 40)
-        if (!content) return false
-        const sender = this.seats[seat]
-        if (!sender?.alive) return false                       // 死者禁言（P0）
-        const now = Date.now()
-        if (now - (this.lastChatAt.get(seat) ?? 0) < 1500) return false   // 1 条/1.5s
-        this.lastChatAt.set(seat, now)
-        this.emitChat({ seatId: seat, content, ts: now })
-        this.schedule(() => this.mockBanter(), 1200 + Math.random() * 2000)
-        return true
-      }
+      case 'chat_message':
+        return this.handleChat(seat, ev.payload.phraseId, ev.payload.targetSeat)
       case 'player_action': {
         if (this.phase !== 'PLAYER_TURN' || this.turnSeat !== seat) return false
         if (ev.payload.action === 'TOAST_OTHER') {
@@ -455,14 +473,15 @@ export class MockTransport implements Transport {
         return this.useItem(ev.payload.itemType, ev.payload.targetSeat, ev.payload.swapIndex)
       case 'accuse_ai':
         return this.accuse(ev.payload.targetSeat)
+      case 'audit_vote':
+        return this.castVote(seat, ev.payload.auditId, ev.payload.choice)
       case 'typing':
-        this.emitTyping(seat, ev.payload.typing)
+        // 预设发言模式不广播输入状态，仅回 ack
         return true
       case 'sync_request':
         this.emitSnapshot()
         return true
       case 'ping':
-        // 协议 3.2：服务端回 pong
         this.dispatch({ event: 'pong', payload: {}, serverTime: Date.now() })
         return true
       default:
@@ -472,7 +491,9 @@ export class MockTransport implements Transport {
 
   private rejectCode(ev: ClientEvent): ErrorCode {
     if (ev.event === 'player_action' || ev.event === 'use_item') {
-      return this.phase === 'PLAYER_TURN' && this.turnSeat === this.actingSeat ? 'INVALID_TARGET' : 'NOT_YOUR_TURN'
+      return this.phase === 'PLAYER_TURN' && this.turnSeat === this.actingSeat
+        ? 'INVALID_TARGET'
+        : 'NOT_YOUR_TURN'
     }
     if (ev.event === 'accuse_ai') {
       if (this.phase !== 'PLAYER_TURN') return 'INVALID_STATE'
@@ -482,8 +503,55 @@ export class MockTransport implements Transport {
     if (ev.event === 'chat_message') {
       return this.seats[this.actingSeat]?.alive ? 'RATE_LIMITED' : 'FORBIDDEN'
     }
+    if (ev.event === 'audit_vote') return 'INVALID_STATE'
     if (ev.event === 'host_config' || ev.event === 'host_start') return 'FORBIDDEN'
     return 'BAD_REQUEST'
+  }
+
+  // ── 预设短句聊天（协议 5.5）──────────────────────────────────────────────
+  private optionsFor(seatId: number): ChatOption[] {
+    const s = this.seats[seatId]
+    if (!s) return []
+    const opts: ChatOption[] = BASE_PHRASES.map((id) => ({
+      phraseId: id,
+      content: PHRASE_CONTENT[id],
+      targetSeat: null,
+    }))
+    if (s.peekedThisCup) {
+      opts.push({ phraseId: 'SAW_THE_CUP', content: PHRASE_CONTENT.SAW_THE_CUP, targetSeat: null })
+    }
+    if (this.seats.some((x) => x.seatId !== seatId && x.peekedThisCup)) {
+      opts.push({ phraseId: 'ASK_PEEK', content: PHRASE_CONTENT.ASK_PEEK, targetSeat: null })
+    }
+    if (s.lastToast) {
+      const phraseId: ChatPhraseId = s.lastToast.result === 'poison' ? 'REMEMBER_TOAST' : 'LUCKY_TOAST'
+      opts.push({ phraseId, content: PHRASE_CONTENT[phraseId], targetSeat: s.lastToast.fromSeat })
+    }
+    return opts
+  }
+
+  private handleChat(seatId: number, phraseId: ChatPhraseId, targetSeat?: number): boolean {
+    const sender = this.seats[seatId]
+    if (!sender?.alive) return false
+    if (!PHRASE_CONTENT[phraseId]) return false
+    const now = Date.now()
+    if (now - (this.lastChatAt.get(seatId) ?? 0) < 1500) return false
+    // 短句可用性校验（与快照 chatOptions 一致）
+    const avail = this.optionsFor(seatId)
+    const opt = avail.find((o) => o.phraseId === phraseId)
+    if (!opt) return false
+    let tgt: number | undefined = targetSeat
+    if (opt.targetSeat != null) {
+      tgt = opt.targetSeat // 带目标的短句原样带回
+    } else if (tgt != null) {
+      if (this.phase === 'LOBBY') return false // 大厅仅支持不点名发言
+      const t = this.seats[tgt]
+      if (!t || !t.alive || t.seatId === seatId) return false
+    }
+    this.lastChatAt.set(seatId, now)
+    this.emitChat({ seatId, phraseId, targetSeat: tgt, content: PHRASE_CONTENT[phraseId], ts: now })
+    this.schedule(() => this.mockBanter(), 1200 + Math.random() * 2000)
+    return true
   }
 
   // ── 开局与轮转 ──────────────────────────────────────────────────────────
@@ -491,6 +559,15 @@ export class MockTransport implements Transport {
     mockRegistry[this.roomId].started = true
     this.round = 0
     this.winner = null
+    this.drinksConsumed = 0
+    this.auditSeq = 0
+    this.audit = null
+    this.auditCaption = null
+    this.auditHistory = []
+    this.votes = [null, null, null, null]
+    this.auditPendingNext = null
+    this.lastChatAt.clear() // 开局清空发言冷却
+    this.recentChats = [] // 清空大厅聊天记录
     for (const s of this.seats) {
       s.alive = true
       s.hp = MAX_HP
@@ -498,6 +575,8 @@ export class MockTransport implements Transport {
       s.handcuffed = false
       s.accuseUsed = false
       s.revealed = null
+      s.peekedThisCup = false
+      s.lastToast = null
     }
     this.beginRound()
   }
@@ -521,13 +600,14 @@ export class MockTransport implements Transport {
       dealt[String(s.seatId)] = n
     }
     this.phase = 'ROUND_INTRO'
+    this.turnSeat = -1
     this.deadline = Date.now() + INTRO_MS
     this.emit({ event: 'round_started', payload: { round: this.round, total: CUPS, safe: SAFE, poison: POISON, dealt } })
     this.emitStateChanged()
     this.emitSnapshot()
     this.schedule(() => {
       if (this.winner) return this.finishGame()
-      this.nextTurn(this.seats[this.round % 4]?.alive ? this.round % 4 : this.nextAlive(this.round % 4))
+      this.nextTurn(this.nextAlive(-1))
     }, INTRO_MS)
   }
 
@@ -548,17 +628,16 @@ export class MockTransport implements Transport {
     this.startTick()
 
     if (s.isAI) {
-      this.schedule(() => this.emitTyping(seat, true), 700)
       this.schedule(() => {
-        this.emitTyping(seat, false)
-        this.emitChat({ seatId: seat, content: this.pick(AI_LINES), ts: Date.now() })
-        this.emitAiThought(seat, this.pick(AI_INNER))
-        this.schedule(() => {
-          if (this.phase === 'PLAYER_TURN' && this.turnSeat === seat) this.autoAct(seat)
-        }, 900)
-      }, 1700 + Math.random() * 1300)
-    } else if (s.isRemoteHuman) {
-      // 远端真人：等对方 tab 通过 channel 发动作；超时强制自饮
+        if (this.phase === 'PLAYER_TURN' && this.turnSeat === seat) {
+          this.emitChat({ seatId: seat, phraseId: this.pick(BASE_PHRASES), targetSeat: this.pickTarget(seat), content: '', ts: Date.now(), silent: true })
+          this.emitAiThought(seat, this.pick(AI_INNER))
+        }
+      }, 1500 + Math.random() * 1300)
+      this.schedule(() => {
+        if (this.phase === 'PLAYER_TURN' && this.turnSeat === seat) this.autoAct(seat)
+      }, 3000 + Math.random() * 3000)
+    } else if (s.isRemoteHuman || s.isUser) {
       this.schedule(() => {
         if (this.phase === 'PLAYER_TURN' && this.turnSeat === seat) {
           this.emitChat({ seatId: -1, content: `时间到！${s.nickname} 被强制灌下这一杯`, ts: Date.now() })
@@ -566,29 +645,22 @@ export class MockTransport implements Transport {
           this.resolve('DRINK_SELF', null, seat, true)
         }
       }, TURN_MS)
-    } else if (!s.isUser) {
+    } else {
       this.schedule(() => {
         if (this.phase === 'PLAYER_TURN' && this.turnSeat === seat) this.autoAct(seat)
       }, 3000 + Math.random() * 3000)
       if (Math.random() < 0.35) {
         this.schedule(() => {
-          this.emitTyping(seat, true)
-          this.schedule(() => {
-            this.emitTyping(seat, false)
-            this.emitChat({ seatId: seat, content: this.pick(HUMAN_LINES), ts: Date.now() })
-          }, 1200)
+          this.emitChat({ seatId: seat, phraseId: this.pick(BASE_PHRASES), targetSeat: this.pickTarget(seat), content: '', ts: Date.now(), silent: true })
         }, 1500)
       }
-    } else {
-      // 本 tab 用户：等待操作；超时强制自饮
-      this.schedule(() => {
-        if (this.phase === 'PLAYER_TURN' && this.turnSeat === seat) {
-          this.emitChat({ seatId: -1, content: `时间到！${s.nickname} 被强制灌下这一杯`, ts: Date.now() })
-          this.stopTick()
-          this.resolve('DRINK_SELF', null, seat, true)
-        }
-      }, TURN_MS)
     }
+  }
+
+  private pickTarget(selfSeat: number): number | undefined {
+    const alive = this.seats.filter((x) => x.alive && x.seatId !== selfSeat)
+    if (!alive.length) return undefined
+    return Math.random() < 0.5 ? undefined : this.pick(alive).seatId
   }
 
   private autoAct(seat: number) {
@@ -609,10 +681,14 @@ export class MockTransport implements Transport {
     const cup = this.remainingDrinks.shift() ?? 'safe'
     const actor = this.seats[actorSeat]
     const drinker = action === 'TOAST_OTHER' ? this.seats[targetSeat ?? 0] : actor
-    // 每喝掉一杯：窥视情报偏移减 1，过期（<0）移除
+    // 每喝掉一杯：窥视情报偏移减 1，过期（<0）移除；短句条件随杯失效
     this.userKnowledge = this.userKnowledge
       .map((k) => ({ ...k, cupOffset: k.cupOffset - 1 }))
       .filter((k) => k.cupOffset >= 0)
+    for (const s of this.seats) {
+      s.peekedThisCup = false
+      s.lastToast = null
+    }
     let damage = 0
     let extra = false
     let drawn = false
@@ -627,17 +703,22 @@ export class MockTransport implements Transport {
         drawn = true
       }
     }
+    if (action === 'TOAST_OTHER' && drinker.alive) {
+      drinker.lastToast = { fromSeat: actorSeat, result: cup } // 收杯者可回应
+    }
     const doubled = this.doubled
     this.doubled = false
     if (cup === 'safe') this.safeLeft--
     else this.poisonLeft--
     this.phase = 'ACTION_RESOLVE'
+    this.turnSeat = -1
     this.deadline = Date.now() + RESOLVE_MS
     this.extraTurn = extra
+    this.drinksConsumed++
 
     if (actor.isAI && cup === 'poison') {
       const said = [...this.recentChats].reverse().find((c) => c.seatId === actorSeat)
-      if (said && (said.content.includes('安全') || said.content.includes('果汁') || said.content.includes('没问题') || said.content.includes('果酒'))) {
+      if (said && (said.content.includes('安全') || said.content.includes('果汁') || said.content.includes('没问题') || said.content.includes('信'))) {
         this.highlights.push({
           seatId: actorSeat,
           round: this.round,
@@ -648,22 +729,21 @@ export class MockTransport implements Transport {
       }
     }
 
-    this.emit({
-      event: 'action_result',
-      payload: {
-        actorSeat,
-        action,
-        drinkerSeat: drinker.seatId,
-        drinkResult: cup,
-        doubled,
-        damage,
-        hpAfter: drinker.hp,
-        eliminated: drinker.hp === 0,
-        extraTurn: extra,
-        drawnItem: drawn,
-        timeout,
-      },
-    })
+    const result: ActionResultPayload = {
+      actorSeat,
+      action,
+      drinkerSeat: drinker.seatId,
+      drinkResult: cup,
+      doubled,
+      damage,
+      hpAfter: drinker.hp,
+      eliminated: drinker.hp === 0,
+      extraTurn: extra,
+      drawnItem: drawn,
+      timeout,
+    }
+    this.lastAction = result
+    this.emit({ event: 'action_result', payload: result })
     this.emitStateChanged()
     this.emitSnapshot()
 
@@ -671,10 +751,109 @@ export class MockTransport implements Transport {
     this.schedule(() => {
       if (this.winner) return
       if (this.remainingDrinks.length === 0) return this.beginRound()
+      // 酒保对账：每整场累计 2 杯触发一次，最多 2 次
+      if (
+        this.auditEnabled &&
+        this.auditHistory.length < MAX_AUDITS &&
+        this.drinksConsumed % AUDIT_EVERY_DRINKS === 0
+      ) {
+        return this.startAudit(result, extra, actorSeat)
+      }
       this.nextTurn(extra ? actorSeat : this.nextAlive(actorSeat))
     }, RESOLVE_MS)
   }
 
+  // ── 酒保对账（协议 12）───────────────────────────────────────────────────
+  private startAudit(topic: ActionResultPayload, extra: boolean, actorSeat: number) {
+    if (this.winner) return
+    this.auditPendingNext = { extra, actorSeat }
+    this.auditSeq++
+    const auditId = this.auditSeq
+    this.votes = [null, null, null, null]
+    this.auditCaption = this.pick(BARTENDER_LINES)
+    this.phase = 'AUDIT_VOTE'
+    this.turnSeat = -1
+    this.deadline = Date.now() + AUDIT_MS
+    this.audit = { auditId, round: this.round, deadline: this.deadline, topic }
+    this.emit({ event: 'audit_started', payload: this.audit })
+    this.emit({ event: 'audit_caption', payload: { auditId, text: this.auditCaption } })
+    this.emitStateChanged()
+    this.emitSnapshot()
+    // AI 投票（1~4s 随机延迟）；真人（本地/远端）等客户端 audit_vote，超时弃权
+    for (const s of this.seats) {
+      if (s.isAI && s.alive) {
+        this.schedule(() => {
+          if (this.phase === 'AUDIT_VOTE' && this.audit?.auditId === auditId) {
+            this.castVoteInternal(s.seatId, auditId, this.pick<AuditChoice>(['TRUST', 'DOUBT']))
+          }
+        }, 1500 + Math.random() * 2500)
+      }
+    }
+    this.schedule(() => this.finalizeAudit(), AUDIT_MS)
+  }
+
+  private castVote(seatId: number, auditId: number, choice: AuditChoice): boolean {
+    const s = this.seats[seatId]
+    if (!s?.alive) return false
+    if (this.phase !== 'AUDIT_VOTE' || !this.audit || this.audit.auditId !== auditId) return false
+    if (this.votes[seatId] != null) return false // 第一张票锁定
+    this.castVoteInternal(seatId, auditId, choice)
+    return true
+  }
+
+  private castVoteInternal(seatId: number, auditId: number, choice: AuditChoice) {
+    if (this.phase !== 'AUDIT_VOTE' || this.audit?.auditId !== auditId) return
+    this.votes[seatId] = choice
+    this.emitSnapshot() // 仅本人视角可见自己的 auditChoice
+  }
+
+  private finalizeAudit() {
+    if (this.phase !== 'AUDIT_VOTE' || !this.audit) return
+    const topic = this.audit.topic
+    const auditId = this.audit.auditId
+    const voteStrs = this.seats.map((s, i) =>
+      !s.alive ? 'OUT' : this.votes[i] ?? 'ABSTAIN',
+    )
+    const checkedSeats = this.pickCheckedSeats(voteStrs, topic)
+    const aiCount = checkedSeats.filter((i) => this.seats[i]?.isAI).length
+    const result: AuditResultPayload = {
+      auditId,
+      round: this.round,
+      topic,
+      votes: voteStrs,
+      checkedSeats,
+      aiCount,
+    }
+    this.auditHistory.push(result)
+    this.audit = null
+    this.auditCaption = null
+    this.votes = [null, null, null, null]
+    this.emit({ event: 'audit_result', payload: result })
+    const next = this.auditPendingNext ?? { extra: false, actorSeat: topic.actorSeat }
+    this.auditPendingNext = null
+    this.emitSnapshot()
+    // 立即续局：盘中沿连动/座次，盘空换轮
+    if (this.remainingDrinks.length === 0) this.beginRound()
+    else this.nextTurn(next.extra ? next.actorSeat : this.nextAlive(next.actorSeat))
+  }
+
+  /** 简化选座：优先票多一方的两席，不足则取前两个存活座（协议 12.3 的演示版） */
+  private pickCheckedSeats(votes: string[], topic: ActionResultPayload): number[] {
+    const trusters: number[] = []
+    const doubters: number[] = []
+    this.seats.forEach((s, i) => {
+      if (!s.alive) return
+      if (votes[i] === 'TRUST') trusters.push(i)
+      else if (votes[i] === 'DOUBT') doubters.push(i)
+    })
+    const side = trusters.length >= doubters.length ? trusters : doubters
+    if (side.length >= 2) return side.slice(0, 2)
+    const alive = this.seats.filter((s) => s.alive).map((s) => s.seatId)
+    void topic
+    return alive.slice(0, 2)
+  }
+
+  // ── 道具 / 拍桌 ──────────────────────────────────────────────────────────
   private useItem(item: ItemType, targetSeat?: number, swapIndex?: number): boolean {
     const s = this.seats[this.actingSeat]
     if (!s || !s.items.includes(item)) return false
@@ -682,8 +861,12 @@ export class MockTransport implements Transport {
     s.items.splice(s.items.indexOf(item), 1)
     if (item === 'peek') {
       const result = this.remainingDrinks[0] ?? 'safe'
+      s.peekedThisCup = true
       if (this.actingSeat === this.userSeat) {
-        this.userKnowledge = [...this.userKnowledge.filter((k) => k.cupOffset >= 0), { round: this.round, cupOffset: 0, result, via: 'peek' }]
+        this.userKnowledge = [
+          ...this.userKnowledge.filter((k) => k.cupOffset >= 0),
+          { round: this.round, cupOffset: 0, result, via: 'peek' },
+        ]
       }
       this.emit({ event: 'item_used', payload: { actorSeat: this.actingSeat, itemType: item } })
       this.emitPrivate({ event: 'peek_result', payload: { cupOffset: 0, result } }, this.actingSeat)
@@ -694,6 +877,7 @@ export class MockTransport implements Transport {
         this.remainingDrinks[0] = this.remainingDrinks[idx]
         this.remainingDrinks[idx] = t
       }
+      s.peekedThisCup = false // 换杯后"这杯我看过"失效
       this.emit({ event: 'item_used', payload: { actorSeat: this.actingSeat, itemType: item } })
     } else if (item === 'double') {
       if (this.doubled) {
@@ -717,13 +901,12 @@ export class MockTransport implements Transport {
 
   private accuse(targetSeat: number): boolean {
     if (this.winner) return false
-    if (this.phase !== 'PLAYER_TURN') return false            // 协议 5.7：仅 PLAYER_TURN 可拍
+    if (this.phase !== 'PLAYER_TURN') return false
     const actor = this.seats[this.actingSeat]
     const target = this.seats[targetSeat]
     if (!actor?.alive || actor.accuseUsed || !target?.alive || target.seatId === this.actingSeat) return false
     actor.accuseUsed = true
     this.stopTick()
-    // 记录被打断回合的剩余倒计时（协议 4.1：结算后恢复，最少补足 5s）
     this.turnRemainingOnFreeze = Math.max(0, this.deadline - Date.now())
     this.phase = 'ACCUSE_FREEZE'
     this.deadline = Date.now() + FREEZE_MS
@@ -759,7 +942,7 @@ export class MockTransport implements Transport {
       if (this.checkWin()) return this.finishGame()
       this.schedule(() => {
         if (this.winner) return
-        // 回到被打断的回合：恢复剩余倒计时（最少 5s）
+        // 原行动者存活：恢复其回合剩余时间（最少 5s）；已出局：按座次开新回合
         this.phase = 'PLAYER_TURN'
         this.deadline = Date.now() + Math.max(this.turnRemainingOnFreeze, 5000)
         this.emitStateChanged()
@@ -790,7 +973,7 @@ export class MockTransport implements Transport {
     this.stopTick()
     this.clearTimers()
     this.phase = 'GAME_OVER'
-    // 游戏结束：全员身份公开（协议 6.2 可见性矩阵）
+    this.turnSeat = -1
     for (const s of this.seats) s.revealed = s.isAI ? 'ai' : 'human'
     const seats = this.seats.map((s) => ({
       seatId: s.seatId,
@@ -805,7 +988,7 @@ export class MockTransport implements Transport {
         this.highlights.push({
           seatId: ai.seatId,
           round: this.round,
-          publicChat: '我是好人，别怀疑我',
+          publicChat: '信你一次',
           innerThought: '其实我是 AI，一直装到了最后',
           truth: 'poison',
         })
@@ -847,6 +1030,9 @@ export class MockTransport implements Transport {
       case 'action_result': h.onActionResult(env.payload); break
       case 'accuse_started': h.onAccuseStarted(env.payload); break
       case 'accuse_result': h.onAccuseResult(env.payload); break
+      case 'audit_started': h.onAuditStarted(env.payload); break
+      case 'audit_result': h.onAuditResult(env.payload); break
+      case 'audit_caption': h.onAuditCaption(env.payload); break
       case 'chat_broadcast': h.onChatBroadcast(env.payload); break
       case 'typing_changed': h.onTypingChanged(env.payload); break
       case 'ai_thought': h.onAiThought(env.payload); break
@@ -866,7 +1052,10 @@ export class MockTransport implements Transport {
   }
 
   private emitStateChanged() {
-    this.emit({ event: 'state_changed', payload: { state: this.phase, deadline: this.deadline, currentTurnSeat: this.turnSeat } })
+    this.emit({
+      event: 'state_changed',
+      payload: { state: this.phase, deadline: this.deadline, currentTurnSeat: this.turnSeat >= 0 ? this.turnSeat : null },
+    })
   }
 
   private rawState(): RawState {
@@ -880,14 +1069,26 @@ export class MockTransport implements Transport {
       safeLeft: this.safeLeft,
       poisonLeft: this.poisonLeft,
       doubled: this.doubled,
-      seats: this.seats.map((s) => ({ ...s, items: [...s.items] })),
+      seats: this.seats.map((s) => ({ ...s, items: [...s.items], lastToast: s.lastToast ? { ...s.lastToast } : null })),
       recentChats: [...this.recentChats],
       aiThoughts: [...this.aiThoughts],
+      auditEnabled: this.auditEnabled,
+      audit: this.audit ? { ...this.audit, topic: { ...this.audit.topic } } : null,
+      auditCaption: this.auditCaption,
+      auditHistory: [...this.auditHistory],
+      votes: [...this.votes],
+      auditPendingNext: this.auditPendingNext ? { ...this.auditPendingNext } : null,
     }
   }
 
   private buildView(raw: RawState, serverTime: number): Snapshot {
-    const seats: SeatPublic[] = raw.seats.map((s) => ({
+    // LOBBY：玩家只见本人，大屏见全部已入座
+    const inLobby = raw.phase === 'LOBBY'
+    const seatPool: SeatSim[] =
+      inLobby && this.userSeat >= 0
+        ? raw.seats.filter((s) => s.seatId === this.userSeat)
+        : raw.seats
+    const seats: SeatPublic[] = seatPool.map((s) => ({
       seatId: s.seatId,
       nickname: s.nickname,
       hp: s.hp,
@@ -897,7 +1098,7 @@ export class MockTransport implements Transport {
       itemCount: s.items.length,
       handcuffed: s.handcuffed,
       accuseUsed: s.accuseUsed,
-      isTyping: s.isTyping,
+      isTyping: false, // 预设发言模式不广播输入状态
       revealed: s.revealed,
     }))
     const you: YouInfo | undefined =
@@ -907,14 +1108,17 @@ export class MockTransport implements Transport {
             items: raw.seats[this.userSeat]?.items ?? [],
             accuseLeft: raw.seats[this.userSeat]?.accuseUsed ? 0 : 1,
             knowledge: this.userKnowledge,
+            chatOptions: this.optionsFor(this.userSeat),
+            auditChoice: raw.votes[this.userSeat] ?? null,
           }
         : undefined
+    const humanSlots = 4 - (mockRegistry[this.roomId]?.aiCount ?? 2)
     return {
       roomId: this.roomId,
       state: raw.phase,
-      deadline: raw.deadline,
+      deadline: raw.deadline || null,
       round: raw.round,
-      currentTurnSeat: raw.turnSeat,
+      currentTurnSeat: raw.turnSeat >= 0 ? raw.turnSeat : null,
       drinks: {
         total: raw.total,
         remaining: raw.remainingDrinks.length,
@@ -922,8 +1126,13 @@ export class MockTransport implements Transport {
         poisonLeft: raw.poisonLeft,
         currentDoubled: raw.doubled,
       },
+      lobby: inLobby ? { humanJoined: mockRegistry[this.roomId]?.joined ?? 0, humanSlots } : null,
       seats,
       recentChats: raw.recentChats.slice(-20),
+      auditEnabled: raw.auditEnabled,
+      audit: raw.phase === 'AUDIT_VOTE' ? raw.audit : null,
+      auditCaption: raw.auditCaption,
+      auditHistory: [...raw.auditHistory],
       you,
       godView:
         this.role === 'screen'
@@ -931,7 +1140,7 @@ export class MockTransport implements Transport {
               drinksQueue: [...raw.remainingDrinks],
               camps: Object.fromEntries(raw.seats.map((s) => [String(s.seatId), s.isAI ? 'ai' : 'human'])),
               seatItems: Object.fromEntries(raw.seats.map((s) => [String(s.seatId), [...s.items]])),
-              aiThoughts: raw.aiThoughts.slice(-6),
+              aiThoughts: raw.aiThoughts.slice(-10),
             }
           : undefined,
       lastEvent: undefined,
@@ -947,20 +1156,21 @@ export class MockTransport implements Transport {
     if (this.isHost) this.channel?.postMessage({ type: 'state', raw, serverTime: now } satisfies ChannelMsg)
   }
 
-  private emitChat(entry: ChatEntry) {
-    this.recentChats.push(entry)
-    this.emit({ event: 'chat_broadcast', payload: entry })
-  }
-
-  private emitTyping(seatId: number, typing: boolean) {
-    const s = this.seats[seatId]
-    if (s) s.isTyping = typing
-    this.emitPrivate({ event: 'typing_changed', payload: { seatId, typing } })
-    if (typing) {
-      this.schedule(() => {
-        if (this.seats[seatId]?.isTyping) this.emitTyping(seatId, false)
-      }, 3000)
+  private emitChat(
+    entry: ChatEntry & { silent?: boolean },
+    phraseId?: ChatPhraseId,
+    targetSeat?: number,
+  ) {
+    const full: ChatEntry = {
+      seatId: entry.seatId,
+      phraseId: entry.phraseId ?? phraseId,
+      targetSeat: entry.targetSeat ?? targetSeat,
+      content: entry.content || PHRASE_CONTENT[phraseId as ChatPhraseId] || '',
+      ts: entry.ts,
     }
+    if (!full.content) return // 静默时也应广播正文；无正文则丢弃
+    this.recentChats.push(full)
+    this.emit({ event: 'chat_broadcast', payload: full })
   }
 
   private emitAiThought(seatId: number, text: string) {
@@ -974,10 +1184,8 @@ export class MockTransport implements Transport {
     const mocks = this.seats.filter((s) => s.alive && (s.isAI || (!s.isUser && !s.isRemoteHuman)))
     if (!mocks.length) return
     const s = this.pick(mocks)
-    this.emitTyping(s.seatId, true)
     this.schedule(() => {
-      this.emitTyping(s.seatId, false)
-      this.emitChat({ seatId: s.seatId, content: this.pick(s.isAI ? AI_LINES : HUMAN_LINES), ts: Date.now() })
+      this.emitChat({ seatId: s.seatId, phraseId: this.pick(BASE_PHRASES), targetSeat: this.pickTarget(s.seatId), content: '', ts: Date.now(), silent: true })
       if (s.isAI) this.emitAiThought(s.seatId, this.pick(AI_INNER))
       if (!this.winner) this.schedule(() => this.mockBanter(), 9000 + Math.random() * 8000)
     }, 1000 + Math.random() * 2500)
@@ -1008,10 +1216,10 @@ export class MockTransport implements Transport {
 
   private nextAlive(from: number): number {
     for (let i = 1; i <= 4; i++) {
-      const idx = (from + i) % 4
+      const idx = (from + i + 4) % 4
       if (this.seats[idx]?.alive) return idx
     }
-    return from
+    return (from + 4) % 4
   }
 
   private randItem(): ItemType {
@@ -1106,7 +1314,6 @@ export class RawWSTransport implements Transport {
         this.h?.onClose(4003)
         return
       }
-      // 网络异常：指数退避重连
       this.reconnectTimer = window.setTimeout(() => {
         this.backoff = Math.min(this.backoff * 2, 8000)
         this.open()
@@ -1127,6 +1334,9 @@ export class RawWSTransport implements Transport {
       case 'action_result': h.onActionResult(env.payload); break
       case 'accuse_started': h.onAccuseStarted(env.payload); break
       case 'accuse_result': h.onAccuseResult(env.payload); break
+      case 'audit_started': h.onAuditStarted(env.payload); break
+      case 'audit_result': h.onAuditResult(env.payload); break
+      case 'audit_caption': h.onAuditCaption(env.payload); break
       case 'chat_broadcast': h.onChatBroadcast(env.payload); break
       case 'typing_changed': h.onTypingChanged(env.payload); break
       case 'ai_thought': h.onAiThought(env.payload); break
