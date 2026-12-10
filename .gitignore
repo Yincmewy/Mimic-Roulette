@@ -35,3 +35,9 @@ out/
 
 ### VS Code ###
 .vscode/
+.env
+ai_brain/.env
+**/__pycache__/
+*.pyc
+.venv/
+ai_brain/static/audio/*.wav

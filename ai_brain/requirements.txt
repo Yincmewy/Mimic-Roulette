@@ -1,0 +1,7 @@
+fastapi
+uvicorn
+openai
+pydantic
+python-dotenv
+dashscope>=1.27.6,<2
+numpy
