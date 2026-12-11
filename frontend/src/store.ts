@@ -26,15 +26,14 @@ import type {
 } from './types'
 
 // Mock（本地演示）/ RawWS（联调 Spring Boot）。
-// 手机联调：WS 自动跟随页面所在主机（如 172.20.10.3:8080），无需改 IP；
-// 端口可用环境变量 VITE_WS_PORT 覆盖。
-const WS_PORT = (import.meta.env.VITE_WS_PORT as string | undefined) ?? '8080'
-const WS_HOST = window.location.hostname || 'localhost'
-const wsUrl = `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${WS_HOST}:${WS_PORT}/ws`
+// 开发服直连 Java；生产默认沿用页面的主机和端口，由同源入口转发 /ws。
+const wsUrl = new URL('/ws', window.location.href)
+wsUrl.protocol = wsUrl.protocol === 'https:' ? 'wss:' : 'ws:'
+wsUrl.port = import.meta.env.VITE_WS_PORT || (import.meta.env.DEV ? '8080' : wsUrl.port)
 
 export const transport: Transport = USE_MOCK
   ? new MockTransport()
-  : new RawWSTransport(wsUrl)
+  : new RawWSTransport(wsUrl.href)
 
 export interface FX {
   redFlash: number

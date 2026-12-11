@@ -1,7 +1,60 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import QRCode from 'qrcode'
 import { useGame } from '../store'
 import { A, charOfSeat, CHARACTER_THEME } from '../assets'
 import ChatPanel from '../components/ChatPanel'
+
+function RoomInvite({ joinUrl }: { joinUrl: string }) {
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const link = useRef<HTMLSpanElement>(null)
+  const [qrFailed, setQrFailed] = useState(false)
+  const [copyLabel, setCopyLabel] = useState('复制链接')
+
+  useEffect(() => {
+    if (canvas.current) {
+      QRCode.toCanvas(canvas.current, joinUrl, {
+        errorCorrectionLevel: 'M', scale: 12, margin: 4,
+        color: { dark: '#000000', light: '#ffffff' },
+      }, (error) => setQrFailed(Boolean(error)))
+    }
+  }, [joinUrl])
+
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(joinUrl)
+      setCopyLabel('已复制')
+    } catch {
+      // 普通 HTTP 下没有 Clipboard API，选中屏上的原链接再复制。
+      if (link.current) window.getSelection()?.selectAllChildren(link.current)
+      setCopyLabel(document.execCommand('copy') ? '已复制' : '请手动复制链接')
+    }
+  }
+
+  return (
+    <div className="panel px-4 py-3 mb-4 text-center">
+      <div className="text-sm mb-2">扫码入座</div>
+      <canvas
+        ref={canvas}
+        role="img"
+        aria-label="扫码进入本房间"
+        className={qrFailed ? 'hidden' : 'block mx-auto mb-2 w-48! max-w-full h-auto! bg-white p-3'}
+        style={{ imageRendering: 'pixelated' }}
+      />
+      {qrFailed && <div className="text-xs">请使用下方入座链接</div>}
+      {['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) && (
+        <div className="text-xs mb-1" style={{ color: 'var(--text-dim)' }}>
+          局域网/公网扫码请用局域网 IP 或域名访问大屏
+        </div>
+      )}
+      <span ref={link} className="text-sm break-all select-all" style={{ color: 'var(--gold)' }}>
+        {joinUrl}
+      </span>
+      <button type="button" onClick={copyLink} className="btn btn-ghost ml-2 px-2 py-1 text-xs" aria-live="polite">
+        {copyLabel}
+      </button>
+    </div>
+  )
+}
 
 /** 大厅：房主（screen）看全部入座 + 二维码 + AI 数量；玩家只看到自己，等待开桌 */
 export default function LobbyPage() {
@@ -20,7 +73,7 @@ export default function LobbyPage() {
   const humanSlots = lobby?.humanSlots ?? 2
 
   return (
-    <div className="h-full flex flex-col px-6 py-5 max-w-md mx-auto">
+    <div className={`h-full flex flex-col px-6 py-5 max-w-md mx-auto ${isScreen ? 'overflow-y-auto' : ''}`}>
       <div className="text-center mb-5">
         <div className="text-[11px] tracking-[0.4em]" style={{ color: 'var(--text-dim)' }}>
           房间 {roomId}
@@ -35,20 +88,7 @@ export default function LobbyPage() {
 
       {isScreen ? (
         <>
-          <div className="panel px-4 py-3 mb-4 text-center">
-            <div className="text-[11px] tracking-widest mb-2" style={{ color: 'var(--text-dim)' }}>
-              扫码入座地址（可复制投屏）
-            </div>
-            <div className="bg-black/40 rounded-lg px-3 py-4 mb-2">
-              <div className="text-[52px] leading-none">▦</div>
-              <div className="text-[10px] mt-1" style={{ color: 'var(--text-dim)' }}>
-                （QR 码占位，替换为真实二维码组件）
-              </div>
-            </div>
-            <div className="text-[11px] break-all" style={{ color: 'var(--gold)' }}>
-              {joinUrl}
-            </div>
-          </div>
+          {roomId && <RoomInvite key={roomId} joinUrl={joinUrl} />}
 
           <div className="grid grid-cols-2 gap-3 mb-5">
             {(snapshot?.seats ?? []).map((seat) => (
@@ -94,7 +134,7 @@ export default function LobbyPage() {
       )}
 
       {/* 大厅发言（预设短句·不点名） */}
-      <div className="flex-1 min-h-0 mb-3">
+      <div className={`flex-1 mb-3 ${isScreen ? 'min-h-20' : 'min-h-0'}`}>
         <ChatPanel />
       </div>
 

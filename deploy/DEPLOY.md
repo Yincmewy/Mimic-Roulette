@@ -22,8 +22,8 @@ bash deploy/start_prod.sh
 ## 加入地址与 WebSocket
 
 - Java `RoomController.createRoom` 用 `mimic.join-base-url` 加 `/{roomId}` 生成 REST 响应的 `joinUrl`。`application.yaml` 默认值写死为 `http://localhost:5173/join`。上面的 `MIMIC_JOINBASEURL` 在启动 Java 时覆盖该值，末尾保留 `/join`。
-- React 大厅 `frontend/src/pages/LobbyPage.tsx` 用 `location.origin + '/join/' + roomId` 显示可复制地址，二维码图形目前是占位符。手机可直接打开这条链接，`App.tsx` 会预填房号。Java 自带的 `static/screen.html` 另有真实二维码，读取其 `joinBase` 输入框（可保存于浏览器，默认 `location.origin`），编码 `/play.html?room=...`。本模板的站点首页提供 React 大厅。
-- `frontend/src/store.ts` 默认直连页面主机的 8080 端口。生产构建必须设置 `VITE_WS_PORT=443`，由 HTTPS 页面连同域 WSS。若先用纯 HTTP 部署，改用 `VITE_WS_PORT=80` 重新构建，并将 `ORIGIN` 和 `MIMIC_JOINBASEURL` 的协议改为 `http`。音频走同域 `/tts/` 与 `/static/audio/`。
+- React 大厅 `frontend/src/pages/LobbyPage.tsx` 用 `location.origin + '/join/' + roomId` 生成可扫描的二维码和可复制的入座链接。手机扫码或打开链接后，`App.tsx` 会预填房号。Java 自带的 `static/screen.html` 另有真实二维码，读取其 `joinBase` 输入框（可保存于浏览器，默认 `location.origin`），编码 `/play.html?room=...`。本模板的站点首页提供 React 大厅。
+- `frontend/src/store.ts` 开发时默认连接页面主机的 8080 端口。生产构建省略 `VITE_WS_PORT` 即使用页面端口，HTTP 连接 WS、HTTPS 连接 WSS，路径均为 `/ws`。也可显式指定 80 或 443。若先用纯 HTTP 部署，请将 `ORIGIN` 和 `MIMIC_JOINBASEURL` 改为 `http`，并省略构建命令中的 `VITE_WS_PORT=443`。音频走同域 `/tts/` 与 `/static/audio/`。
 
 ## 启用 Nginx
 
