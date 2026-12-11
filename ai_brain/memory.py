@@ -6,11 +6,40 @@ _hatred: dict[tuple[str, int], dict[int, int]] = {}
 _last_reply: dict[tuple[str, int], float] = {}
 
 
+ROOM_IDLE_SECONDS = 30 * 60
+_last_activity: dict[str, float] = {}
+
+
+def clear_room(room_id: str) -> None:
+    _last_activity.pop(room_id, None)
+    for seat_id in range(4):
+        key = (room_id, seat_id)
+        _hatred.pop(key, None)
+        _last_reply.pop(key, None)
+
+
+def expire_rooms() -> None:
+    cutoff = monotonic() - ROOM_IDLE_SECONDS
+    expired = [room for room, last_seen in _last_activity.items() if last_seen <= cutoff]
+    for room in expired:
+        clear_room(room)
+
+
+def touch_room(room_id: str) -> None:
+    now = monotonic()
+    last_seen = _last_activity.get(room_id)
+    if last_seen is not None and now - last_seen >= ROOM_IDLE_SECONDS:
+        clear_room(room_id)
+    _last_activity[room_id] = now
+
+
 def hatred_for(room_id: str, ai_seat_id: int) -> dict[int, int]:
+    touch_room(room_id)
     return _hatred.get((room_id, ai_seat_id), {})
 
 
 def claim_chat_reply(room_id: str, ai_seat_id: int) -> bool:
+    touch_room(room_id)
     key = (room_id, ai_seat_id)
     now = monotonic()
     if key in _last_reply and now - _last_reply[key] < 6:
@@ -34,10 +63,10 @@ def apply_event(data: EventHookInput) -> None:
     key = (data.room_id, data.ai_seat_id)
     event = data.payload
     if isinstance(event, GameOver):
-        _hatred.pop(key, None)
-        _last_reply.pop(key, None)
+        clear_room(data.room_id)
         return
 
+    touch_room(data.room_id)
     if (
         isinstance(event, ActionResult) and event.action == "TOAST_OTHER"
         and event.drinker_seat == data.ai_seat_id and event.drink_result == "poison"

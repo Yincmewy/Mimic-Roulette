@@ -1,0 +1,131 @@
+{
+  "version": "1.0",
+  "presets": {
+    "ai_meltdown": [
+      {
+        "id": "ai_meltdown_01",
+        "text": "不是，你们别听他瞎说，我真的是活人，你听我解释",
+        "url": "/static/audio/presets/ai_meltdown_01.wav",
+        "duration_sec": 5.13,
+        "glitch": true
+      },
+      {
+        "id": "ai_meltdown_02",
+        "text": "别拍别拍！我刚都在喝酒，我怎么可能是假货",
+        "url": "/static/audio/presets/ai_meltdown_02.wav",
+        "duration_sec": 4.57,
+        "glitch": true
+      },
+      {
+        "id": "ai_meltdown_03",
+        "text": "卧槽冤枉啊！你们真信那老六？我信号—我怎么",
+        "url": "/static/audio/presets/ai_meltdown_03.wav",
+        "duration_sec": 4.61,
+        "glitch": true
+      },
+      {
+        "id": "ai_meltdown_04",
+        "text": "等等！我真不是人机，你们抓错人了，我心脏都",
+        "url": "/static/audio/presets/ai_meltdown_04.wav",
+        "duration_sec": 4.69,
+        "glitch": true
+      }
+    ],
+    "round_started": [
+      {
+        "id": "round_started_01",
+        "text": "新酒上桌了，今晚谁先醉倒在吧台下呢",
+        "url": "/static/audio/presets/round_started_01.wav",
+        "duration_sec": 3.21,
+        "glitch": false
+      },
+      {
+        "id": "round_started_02",
+        "text": "重新洗牌，猜猜看，哪一杯藏着恶魔",
+        "url": "/static/audio/presets/round_started_02.wav",
+        "duration_sec": 3.41,
+        "glitch": false
+      }
+    ],
+    "item_double": [
+      {
+        "id": "item_double_01",
+        "text": "哟，加倍了，这杯喝下去可不止头疼哦",
+        "url": "/static/audio/presets/item_double_01.wav",
+        "duration_sec": 3.49,
+        "glitch": false
+      },
+      {
+        "id": "item_double_02",
+        "text": "火药味上来了，祝下一位好运",
+        "url": "/static/audio/presets/item_double_02.wav",
+        "duration_sec": 2.29,
+        "glitch": false
+      }
+    ],
+    "poison_hit": [
+      {
+        "id": "poison_hit_01",
+        "text": "哎呀，这口烈酒看着都替你嗓子疼",
+        "url": "/static/audio/presets/poison_hit_01.wav",
+        "duration_sec": 3.17,
+        "glitch": false
+      },
+      {
+        "id": "poison_hit_02",
+        "text": "真可惜，这可不是甜甜的果汁哦",
+        "url": "/static/audio/presets/poison_hit_02.wav",
+        "duration_sec": 2.81,
+        "glitch": false
+      }
+    ],
+    "accuse_started": [
+      {
+        "id": "accuse_started_01",
+        "text": "有人拍桌了，心跳加速，准备揭面吧",
+        "url": "/static/audio/presets/accuse_started_01.wav",
+        "duration_sec": 3.05,
+        "glitch": false
+      },
+      {
+        "id": "accuse_started_02",
+        "text": "嘘，别吵，看看今晚抓到的是谁",
+        "url": "/static/audio/presets/accuse_started_02.wav",
+        "duration_sec": 3.09,
+        "glitch": false
+      }
+    ],
+    "accuse_success": [
+      {
+        "id": "accuse_success_01",
+        "text": " bingo，抓到一只漏电的铁皮假货",
+        "url": "/static/audio/presets/accuse_success_01.wav",
+        "duration_sec": 2.93,
+        "glitch": false
+      },
+      {
+        "id": "accuse_success_02",
+        "text": "演技穿帮咯，把这台废铁抬下去吧",
+        "url": "/static/audio/presets/accuse_success_02.wav",
+        "duration_sec": 3.13,
+        "glitch": false
+      }
+    ],
+    "accuse_fail": [
+      {
+        "id": "accuse_fail_01",
+        "text": "眼神不太好呢，冤枉活人罚酒双倍",
+        "url": "/static/audio/presets/accuse_fail_01.wav",
+        "duration_sec": 3.33,
+        "glitch": false
+      },
+      {
+        "id": "accuse_fail_02",
+        "text": "抓错好人咯，这杯双倍烈酒我亲自喂你",
+        "url": "/static/audio/presets/accuse_fail_02.wav",
+        "duration_sec": 3.49,
+        "glitch": false
+      }
+    ]
+  }
+}
