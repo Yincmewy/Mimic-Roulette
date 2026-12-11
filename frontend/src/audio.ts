@@ -1,18 +1,75 @@
-import { Howl } from 'howler'
+import { Howl, Howler } from 'howler'
 import { A } from './assets'
 
 // ── BGM：素材包《雪国酒馆》循环 ───────────────────────────────────────────
-let bgm: Howl | null = null
+let bgm: HTMLAudioElement | undefined
+let voice: HTMLAudioElement | undefined
+let state = { unlocked: false, muted: false }
+const listeners = new Set<() => void>()
 
-export function playBgm(_kind?: 'lobby' | 'game') {
-  if (bgm) return
-  bgm = new Howl({ src: [A.bgm], loop: true, volume: 0.35, html5: true })
-  bgm.play()
+export const getAudioState = () => state
+
+export function subscribeAudio(listener: () => void) {
+  listeners.add(listener)
+  return () => { listeners.delete(listener) }
+}
+
+function updateState(unlocked: boolean, muted = state.muted) {
+  if (unlocked === state.unlocked && muted === state.muted) return
+  state = { unlocked, muted }
+  listeners.forEach(listener => listener())
+}
+
+function musicElement() {
+  if (!bgm) {
+    bgm = new Audio(A.bgm)
+    bgm.loop = true
+    bgm.volume = 0.35
+    bgm.muted = state.muted
+  }
+  return bgm
+}
+
+function voiceElement() {
+  voice ??= new Audio()
+  voice.muted = state.muted
+  return voice
+}
+
+// One silent PCM sample primes the very element used by the preset queue.
+const silence = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA'
+
+export function unlockAudio() {
+  const music = musicElement()
+  const speech = voiceElement()
+  // Howler initializes the shared SFX context lazily on its first public call.
+  Howler.volume()
+  const ctx = Howler.ctx
+  const resumed = ctx && ctx.state !== 'running' ? ctx.resume() : Promise.resolve()
+  if (!speech.src) speech.src = silence
+  // Issue both play calls during the click, before awaiting network/buffer readiness.
+  void Promise.all([resumed, music.play(), speech.play()]).then(() => {
+    if (bgm === music) updateState(true)
+  }).catch(() => { /* A blocked autoplay attempt can be retried on the next gesture. */ })
+}
+
+export function toggleMute() {
+  const muted = !state.muted
+  Howler.mute(muted)
+  if (bgm) bgm.muted = muted
+  if (voice) voice.muted = muted
+  updateState(state.unlocked, muted)
+}
+
+export function playBgm(kind?: 'lobby' | 'game') {
+  if (kind === 'game' && !state.unlocked) unlockAudio()
+  else void musicElement().play().catch(() => { /* Browser requires a gesture. */ })
 }
 
 export function stopBgm() {
-  bgm?.stop()
-  bgm = null
+  bgm?.pause()
+  bgm = undefined
+  updateState(false)
 }
 
 type PresetCategory = 'round_started' | 'item_double' | 'poison_hit' | 'accuse_started'
@@ -29,25 +86,28 @@ async function loadPresets(): Promise<Presets> {
 }
 
 async function playVoice(url: string) {
-  const voice = new Howl({ src: [aiBase + url], format: ['wav'], preload: false })
+  const speech = voiceElement()
+  speech.src = aiBase + url
   try {
     await new Promise<void>((resolve) => {
-      // Release the queue even if a stalled download produces no audio event.
       const timer = window.setTimeout(resolve, 12000)
       const finish = () => {
         window.clearTimeout(timer)
         resolve()
       }
-      voice.once('play', () => bgm?.volume(0.15))
-      voice.once('end', finish)
-      voice.once('loaderror', finish)
-      voice.once('playerror', finish)
-      voice.load()
-      voice.play()
+      speech.onplaying = () => { if (bgm) bgm.volume = 0.15 }
+      speech.onended = speech.onerror = finish
+      void speech.play().catch((error: DOMException) => {
+        if (error.name === 'NotAllowedError') updateState(false)
+        finish()
+      })
     })
   } finally {
-    voice.unload()
-    bgm?.volume(0.35)
+    speech.onplaying = speech.onended = speech.onerror = null
+    speech.pause()
+    speech.removeAttribute('src')
+    speech.load()
+    if (bgm) bgm.volume = 0.35
   }
 }
 
@@ -88,16 +148,15 @@ function file(name: SfxName): Howl | null {
 }
 
 // ── WebAudio 合成兜底 ──────────────────────────────────────────────────────
-let actx: AudioContext | null = null
-
-function ensureCtx(): AudioContext {
-  if (!actx) actx = new AudioContext()
-  if (actx.state === 'suspended') void actx.resume()
-  return actx
+function ensureCtx() {
+  const ctx = Howler.ctx
+  if (ctx && ctx.state !== 'running') void ctx.resume().catch(() => {})
+  return ctx
 }
 
 function tone(freq: number, dur: number, type: OscillatorType = 'sine', vol = 0.2, when = 0, slideTo?: number) {
   const a = ensureCtx()
+  if (!a) return
   const t = a.currentTime + when
   const o = a.createOscillator()
   const g = a.createGain()
@@ -107,13 +166,14 @@ function tone(freq: number, dur: number, type: OscillatorType = 'sine', vol = 0.
   g.gain.setValueAtTime(vol, t)
   g.gain.exponentialRampToValueAtTime(0.001, t + dur)
   o.connect(g)
-  g.connect(a.destination)
+  g.connect(Howler.masterGain)
   o.start(t)
   o.stop(t + dur + 0.02)
 }
 
 function noise(dur: number, vol = 0.25, lowpass = 12000, when = 0) {
   const a = ensureCtx()
+  if (!a) return
   const n = Math.floor(a.sampleRate * dur)
   const buf = a.createBuffer(1, n, a.sampleRate)
   const d = buf.getChannelData(0)
@@ -129,7 +189,7 @@ function noise(dur: number, vol = 0.25, lowpass = 12000, when = 0) {
   g.gain.exponentialRampToValueAtTime(0.001, t + dur)
   src.connect(f)
   f.connect(g)
-  g.connect(a.destination)
+  g.connect(Howler.masterGain)
   src.start(t)
 }
 

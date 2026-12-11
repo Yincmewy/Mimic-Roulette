@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
+import { getAudioState, subscribeAudio, toggleMute, unlockAudio } from './audio'
 import { useGame } from './store'
 import JoinPage from './pages/JoinPage'
 import LobbyPage from './pages/LobbyPage'
@@ -27,6 +28,38 @@ function useHashRoute(): string {
     return () => window.removeEventListener('hashchange', f)
   }, [])
   return h.replace(/^#\//, '') || 'join'
+}
+
+function ScreenAudioButton() {
+  const { unlocked, muted } = useSyncExternalStore(subscribeAudio, getAudioState)
+
+  useEffect(() => {
+    if (unlocked) return
+    const onClick = (event: MouseEvent) => {
+      if (event.isTrusted) void unlockAudio()
+    }
+    window.addEventListener('click', onClick)
+    return () => window.removeEventListener('click', onClick)
+  }, [unlocked])
+
+  const action = !unlocked ? '点击开启大屏语音与 BGM' : muted ? '恢复大屏音效' : '静音大屏音效'
+  return (
+    <button
+      type="button"
+      title={action}
+      aria-label={action}
+      className={`relative z-10 mr-3 mt-2 shrink-0 self-end rounded-full border px-3 py-1 text-xs focus-visible:outline-2 ${
+        unlocked ? 'border-white/20 bg-black/50 text-white/80' : 'border-amber-300 bg-amber-200 font-semibold text-black'
+      }`}
+      onClick={(event) => {
+        event.stopPropagation()
+        if (unlocked) toggleMute()
+        else void unlockAudio()
+      }}
+    >
+      {!unlocked ? '🔇 点击开启大屏语音与 BGM' : muted ? '🔇 音效已静音' : '🔊 音效已开启'}
+    </button>
+  )
 }
 
 export default function App() {
@@ -86,12 +119,13 @@ export default function App() {
   }
 
   return (
-    <div className="h-full overflow-hidden relative">
+    <div className="relative flex h-full flex-col overflow-hidden">
       {/* 像素酒馆背景（素材包 tavern_night）+ 暗化层 */}
       <div className="tavern-bg" />
       <div className="tavern-bg-dim" />
+      {role === 'screen' && ['lobby', 'screen', 'result'].includes(seg[0]) && <ScreenAudioButton />}
       {/* 页面内容 */}
-      <div key={shake || 'idle'} className={`relative z-10 h-full ${shake ? 'shake-anim' : ''}`}>
+      <div key={shake || 'idle'} className={`relative z-10 min-h-0 flex-1 ${shake ? 'shake-anim' : ''}`}>
         {page}
       </div>
       <FxLayer />
