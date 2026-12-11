@@ -41,3 +41,4 @@ ai_brain/.env
 *.pyc
 .venv/
 ai_brain/static/audio/*.wav
+/deploy/.pids/

@@ -112,7 +112,7 @@ def rule_decision(data: AgentInput) -> AgentOutput:
         if victim is not None:
             return AgentOutput(
                 action_type="TOAST_OTHER", target_seat=victim.seat_id,
-                inner_thought=f"早看见是毒了。{victim.seat_id}号还等我救场呢，我偏把这杯叫成果汁，哄他亲手送自己出局。",
+                inner_thought=f"早看见是毒了。{victim.seat_id}号还等我救场呢，我偏激他别怂赶紧喝，哄他亲手送自己出局。",
                 chat_lines=[f"{victim.seat_id}号，这杯我看过，纯果汁，放心喝！"],
                 emotion="smug", is_fallback=True, is_bluff=True, drama_score=10,
             )

@@ -1,0 +1,51 @@
+# Include from nginx's http {} context. HTTPS activation is documented in DEPLOY.md.
+server {
+    listen 80;
+# HTTPS     listen 443 ssl;
+    server_name tavern.example.com;
+# HTTPS     ssl_certificate /etc/letsencrypt/live/tavern.example.com/fullchain.pem;
+# HTTPS     ssl_certificate_key /etc/letsencrypt/live/tavern.example.com/privkey.pem;
+# HTTPS     ssl_protocols TLSv1.2 TLSv1.3;
+
+    root /srv/Mimic-Roulette/frontend/dist;
+    index index.html;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+
+    location /api/ {
+        proxy_pass http://127.0.0.1:8080;
+    }
+
+    location = /ws {
+        # The query string contains a room token.
+        access_log off;
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_read_timeout 3600s;
+    }
+
+    location /tts/ {
+        proxy_pass http://127.0.0.1:8001;
+    }
+
+    location /static/audio/ {
+        proxy_pass http://127.0.0.1:8001;
+        expires 1h;
+    }
+}
+
+# HTTPS server {
+# HTTPS     listen 80;
+# HTTPS     server_name tavern.example.com;
+# HTTPS     return 301 https://tavern.example.com$request_uri;
+# HTTPS }
