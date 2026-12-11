@@ -183,6 +183,9 @@ public class GameService {
             }
             var chat = new ChatBroadcastPayload(seat.getSeatId(), option.phraseId(), targetId, option.content(), now);
             room.getRecentChats().addLast(chat);
+            if (room.getState() == GameState.PLAYER_TURN && room.getCurrentTurnSeat() == seat.getSeatId()) {
+                room.setTurnChat(chat.content());
+            }
             broadcaster.broadcast(room, ServerEvent.CHAT_BROADCAST, chat);
         };
     }

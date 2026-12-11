@@ -82,6 +82,14 @@ ai_brain/.venv/Scripts/python.exe -m uvicorn ai_brain.main:app --host 127.0.0.1 
 
 Java 为玩家和大屏分别组装广播。玩家只收公开台词和游戏事件，**仅大屏消费 `inner_thought` 与 `tts_url`**。`is_bluff` 与 `drama_score` 留在服务端，供终局挑选复盘片段。
 
+## 房间重置与浏览器联调
+
+销毁或复用房号前调用 `POST /rooms/{room_id}/reset`（无正文，返回 `{"ok":true}`），会清除全房间的仇恨值和聊天冷却。闲置满 30 分钟的房间也会自动清理。
+
+本机开发页面（如 `http://localhost:5173`）可跨域读取 `GET /tts/presets`，将清单条目的 `url` 拼到 AI 服务地址即可播放。浏览器也可跨域调用 `POST /tts/synthesize`。局域网大屏联调时，在 AI 服务的 `AI_CORS_ORIGINS` 填入前端的完整源（例如 `http://192.168.1.10:5173`，多项用逗号分隔），重启服务后生效。
+
+在仓库根目录运行 `python ai_brain/e2e_protocol_probe.py --sim-java` 验证 v1.0 回合。Java 启动后运行 `python ai_brain/e2e_protocol_probe.py --live-java http://127.0.0.1:8080` 检查真实快照的视角隔离。新版主干的公屏聊天使用 `you.chatOptions` 提供的 `phraseId` 和可选的 `targetSeat`。
+
 ## Java 17 异步调用
 
 项目使用 Jackson Databind 2.15 或更高的 2.x 版本。传入快照 DTO，返回的 future 可直接接到房间执行器。

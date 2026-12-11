@@ -15,6 +15,56 @@ export function stopBgm() {
   bgm = null
 }
 
+type PresetCategory = 'round_started' | 'item_double' | 'poison_hit' | 'accuse_started'
+  | 'accuse_success' | 'accuse_fail' | 'ai_meltdown'
+type Presets = Partial<Record<PresetCategory, { url: string }[]>>
+
+const aiBase = import.meta.env.DEV ? '' : (import.meta.env.VITE_AI_BRAIN_URL ?? '').replace(/\/+$/, '')
+let presets: Promise<Presets> | undefined
+let voiceQueue = Promise.resolve()
+
+async function loadPresets(): Promise<Presets> {
+  const response = await fetch(`${aiBase}/tts/presets`, { signal: AbortSignal.timeout(5000) })
+  return response.ok ? (await response.json()).presets : {}
+}
+
+async function playVoice(url: string) {
+  const voice = new Howl({ src: [aiBase + url], format: ['wav'], preload: false })
+  try {
+    await new Promise<void>((resolve) => {
+      // Release the queue even if a stalled download produces no audio event.
+      const timer = window.setTimeout(resolve, 12000)
+      const finish = () => {
+        window.clearTimeout(timer)
+        resolve()
+      }
+      voice.once('play', () => bgm?.volume(0.15))
+      voice.once('end', finish)
+      voice.once('loaderror', finish)
+      voice.once('playerror', finish)
+      voice.load()
+      voice.play()
+    })
+  } finally {
+    voice.unload()
+    bgm?.volume(0.35)
+  }
+}
+
+export function playPresetCategory(category: PresetCategory) {
+  voiceQueue = voiceQueue.then(async () => {
+    presets ??= loadPresets()
+    const clips = (await presets)[category]
+    if (clips?.length) await playVoice(clips[Math.floor(Math.random() * clips.length)].url)
+  }).catch(() => { /* Optional voice channel may be offline. */ })
+  return voiceQueue
+}
+
+export function playAccuseSuccessCombo() {
+  playPresetCategory('ai_meltdown')
+  return playPresetCategory('accuse_success')
+}
+
 // ── SFX：优先播放素材包 wav，加载失败自动回退 WebAudio 合成 ─────────────────
 type SfxName = keyof typeof A.sfx
 

@@ -27,6 +27,7 @@ import org.springframework.stereotype.Service;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -91,6 +92,9 @@ public class RoundService {
         if (!Integer.valueOf(actor.getSeatId()).equals(room.getPeekSeat())) {
             room.setPeekSeat(null);
         }
+        if (room.getState() != GameState.ACCUSE_FREEZE || !Integer.valueOf(actor.getSeatId()).equals(room.getCurrentTurnSeat())) {
+            room.setTurnChat(null);
+        }
         room.setCurrentTurnSeat(actor.getSeatId());
         room.setCurrentTurnExtra(extra);
         enter(room, GameState.PLAYER_TURN, duration, () -> drink(room, actor, actor, true));
@@ -112,7 +116,7 @@ public class RoundService {
         int next = extra ? actor.getSeatId() : (actor.getSeatId() + 1) % Room.TABLE_SIZE;
         room.setCupsConsumed(room.getCupsConsumed() + 1);
         enter(room, GameState.ACTION_RESOLVE, 3000, () -> {
-            if (finishIfDecided(room)) {
+            if (finishIfDecided(room, null)) {
                 return;
             }
             if (room.getAiCount() == 2 && room.getCupsConsumed() % properties.auditEveryDrinks() == 0
@@ -134,6 +138,17 @@ public class RoundService {
                 actor == drinker ? ActionType.DRINK_SELF : ActionType.TOAST_OTHER, drinker.getSeatId(), result,
                 doubled, damage, drinker.getHp(), !drinker.isAlive(), extra, drawn, timeout);
         room.setLastDrink(outcome);
+        if (actor.getCamp() == Camp.AI) {
+            var note = room.getPendingHighlight();
+            if (note != null && note.seatId() != actor.getSeatId()) note = null;
+            String fallback = timeout ? "时间到了，只能自饮。" : actor == drinker ? "赌这杯安全，争取连动。" : "让对面先试杯底。";
+            String thought = note != null && !note.innerThought().isBlank() ? note.innerThought() : fallback;
+            boolean bluff = note != null && note.isBluff();
+            int score = note == null ? 5 : note.dramaScore();
+            String chat = room.getTurnChat() == null ? describeDrink(outcome) : room.getTurnChat();
+            var highlight = new GameOverPayload.Highlight(actor.getSeatId(), room.getRound(), chat, thought, result);
+            room.getHighlightCandidates().add(new Room.HighlightCandidate(highlight, bluff, score));
+        }
         broadcaster.broadcast(room, ServerEvent.ACTION_RESULT, outcome);
         broadcaster.snapshotToAll(room);
     }
@@ -189,10 +204,11 @@ public class RoundService {
             } else {
                 hurt(accuser, 2);
             }
-            broadcaster.broadcast(room, ServerEvent.ACCUSE_RESULT, new AccuseResultPayload(
+            var outcome = new AccuseResultPayload(
                     accuser.getSeatId(), target.getSeatId(), success, target.getCamp(), accuser.getHp(),
-                    !target.isAlive(), !accuser.isAlive()));
-            if (!finishIfDecided(room)) {
+                    !target.isAlive(), !accuser.isAlive());
+            broadcaster.broadcast(room, ServerEvent.ACCUSE_RESULT, outcome);
+            if (!finishIfDecided(room, outcome)) {
                 Seat actor = room.getSeats().get(room.getCurrentTurnSeat());
                 if (actor.isAlive()) {
                     startTurn(room, actor, Math.max(5000, remaining), room.isCurrentTurnExtra(), List.of());
@@ -206,7 +222,35 @@ public class RoundService {
         broadcaster.snapshotToAll(room);
     }
 
-    private boolean finishIfDecided(Room room) {
+    private static String describeDrink(ActionResultPayload drink) {
+        int actor = drink.actorSeat() + 1;
+        return drink.action() == ActionType.DRINK_SELF ? actor + "号自饮" : actor + "号向" + (drink.drinkerSeat() + 1) + "号敬酒";
+    }
+
+    private static List<GameOverPayload.Highlight> highlights(Room room, AccuseResultPayload accusation) {
+        if (!room.getHighlightCandidates().isEmpty()) {
+            return room.getHighlightCandidates().stream()
+                    .sorted(Comparator.comparing(Room.HighlightCandidate::isBluff)
+                            .thenComparingInt(Room.HighlightCandidate::dramaScore).reversed())
+                    .limit(3).map(Room.HighlightCandidate::highlight).toList();
+        }
+        // A real reveal or a human's last drink can end the game before any AI acts.
+        if (accusation != null) {
+            int ai = accusation.success() ? accusation.targetSeat() : accusation.accuserSeat();
+            String action = (accusation.accuserSeat() + 1) + "号指认" + (accusation.targetSeat() + 1) + "号"
+                    + (accusation.success() ? "成功" : "失败");
+            return List.of(new GameOverPayload.Highlight(ai, room.getRound(), action,
+                    "这一局止于指认，桌上这杯还没喝。", room.getDrinks().get(0).result()));
+        }
+        var last = room.getLastDrink();
+        Seat drinker = room.getSeats().get(last.drinkerSeat());
+        int ai = drinker.getCamp() == Camp.AI ? drinker.getSeatId() : room.getSeats().stream()
+                .filter(s -> s.getCamp() == Camp.AI).findFirst().orElseThrow().getSeatId();
+        return List.of(new GameOverPayload.Highlight(ai, room.getRound(), describeDrink(last),
+                "我还没出手，最后一杯已经定了胜负。", last.drinkResult()));
+    }
+
+    private boolean finishIfDecided(Room room, AccuseResultPayload accusation) {
         List<Seat> alive = room.getSeats().stream().filter(Seat::isAlive).toList();
         boolean humansRemain = alive.stream().anyMatch(seat -> seat.getCamp() == Camp.HUMAN);
         boolean agentsRemain = alive.stream().anyMatch(seat -> seat.getCamp() == Camp.AI);
@@ -223,7 +267,8 @@ public class RoundService {
         List<GameOverPayload.FinalSeat> seats = room.getSeats().stream().map(seat -> new GameOverPayload.FinalSeat(
                 seat.getSeatId(), seat.getNickname(), seat.getCamp(), seat.isAlive(), seat.getHp())).toList();
         stateChanged(room);
-        broadcaster.broadcast(room, ServerEvent.GAME_OVER, new GameOverPayload(winner, reason, seats, List.of()));
+        broadcaster.broadcast(room, ServerEvent.GAME_OVER, new GameOverPayload(winner, reason, seats, highlights(room, accusation)));
+        rooms.resetBrain(room);
         broadcaster.snapshotToAll(room);
         scheduler.schedule(() -> rooms.dissolve(room), scheduler.getClock().instant().plusSeconds(600));
         return true;

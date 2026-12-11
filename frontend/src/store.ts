@@ -11,7 +11,7 @@ import {
   clearSession,
   clearToken,
 } from './api'
-import { playBgm, sfx } from './audio'
+import { playAccuseSuccessCombo, playBgm, playPresetCategory, sfx } from './audio'
 import { ERROR_TEXT } from './types'
 import type {
   ActionResultPayload,
@@ -102,6 +102,7 @@ export const useGame = create<GameStore>((set, get) => {
       // 快照随后到达，此处无需处理
     },
     onRoundStarted(p) {
+      if (get().role === 'screen') playPresetCategory('round_started')
       sfx.roundStart()
       set({ fx: fxOf({ banner: `第 ${p.round} 轮 · ${p.total} 杯 = ${p.safe} 安全 + ${p.poison} 毒酒，洗牌发道具` }) })
     },
@@ -116,6 +117,7 @@ export const useGame = create<GameStore>((set, get) => {
       }
     },
     onItemUsed(p) {
+      if (get().role === 'screen' && p.itemType === 'double') playPresetCategory('item_double')
       const s = get().snapshot
       const actor = s ? seatName(s, p.actorSeat) : `${p.actorSeat + 1}号`
       if (p.itemType === 'peek') sfx.glass()
@@ -142,6 +144,7 @@ export const useGame = create<GameStore>((set, get) => {
       const actor = s ? seatName(s, p.actorSeat) : `${p.actorSeat + 1}号`
       const drinker = s ? seatName(s, p.drinkerSeat) : `${p.drinkerSeat + 1}号`
       if (p.drinkResult === 'poison') {
+        if (get().role === 'screen') playPresetCategory('poison_hit')
         sfx.poison()
         sfx.heartbeat()
         set({
@@ -166,16 +169,19 @@ export const useGame = create<GameStore>((set, get) => {
       }
     },
     onAccuseStarted(p) {
+      if (get().role === 'screen') playPresetCategory('accuse_started')
       sfx.freeze()
       set({ fx: fxOf({ accuse: { targetSeat: p.targetSeat, success: true }, banner: '拍桌指认！全场冻结 4 秒' }) })
     },
     onAccuseResult(p) {
       if (p.success) {
+        if (get().role === 'screen') playAccuseSuccessCombo()
         sfx.alarm()
         set({
           fx: fxOf({ glitch: Date.now(), accuse: { targetSeat: p.targetSeat, success: true }, banner: '揭穿成功！AI 电子故障，爆头淘汰' }),
         })
       } else {
+        if (get().role === 'screen') playPresetCategory('accuse_fail')
         sfx.slam()
         set({
           fx: fxOf({ redFlash: Date.now(), shake: Date.now(), accuse: { targetSeat: p.targetSeat, success: false }, banner: '指认失败！你被灌下双倍毒酒（扣 2 血）' }),
