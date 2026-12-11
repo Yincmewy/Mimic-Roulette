@@ -14,6 +14,8 @@ import com.turing_test.mimic_roulette.protocol.ws.ServerMessage;
 import com.turing_test.mimic_roulette.protocol.ws.client.ChatMessagePayload;
 import com.turing_test.mimic_roulette.protocol.ws.client.PlayerActionPayload;
 import com.turing_test.mimic_roulette.protocol.ws.server.ActionResultPayload;
+import com.turing_test.mimic_roulette.protocol.ws.server.ItemUsedPayload;
+import com.turing_test.mimic_roulette.protocol.ws.server.AccuseResultPayload;
 import com.turing_test.mimic_roulette.protocol.ws.server.ChatBroadcastPayload;
 import com.turing_test.mimic_roulette.protocol.ws.server.RoomSnapshot;
 import com.turing_test.mimic_roulette.protocol.ws.server.TurnStartedPayload;
@@ -37,6 +39,18 @@ public class AgentClient implements GameClient {
     final DeadlineTimer chatTimer = new DeadlineTimer();
     private RoomSnapshot snapshot;
     private Integer lastPoisoner;
+    // An accusation resumes the same cup under a new deadline. Only a new cup resets the budget.
+    private int turnCup = -1;
+    private int itemsUsed;
+
+    void beginBridgeTurn(int cupsConsumed) {
+        if (turnCup != cupsConsumed) {
+            itemsUsed = 0;
+            turnCup = cupsConsumed;
+        }
+    }
+
+    int itemsUsed() { return itemsUsed; }
 
     @Override
     public ClientIdentity identity() {
@@ -53,7 +67,7 @@ public class AgentClient implements GameClient {
             agentManager.scheduleVote(this, audit);
         } else if (message.payload() instanceof TurnStartedPayload turn && turn.seatId() == snapshot.you().seatId()) {
             agentManager.scheduleTurn(this, turn);
-            if (ThreadLocalRandom.current().nextInt(3) == 0) {
+            if (!agentManager.bridgeEnabled() && ThreadLocalRandom.current().nextInt(3) == 0) {
                 var option = pick(snapshot.you().chatOptions());
                 Integer target = option.targetSeat();
                 if (option.phraseId() == ChatPhrase.DARE_DRINK) {
@@ -64,7 +78,15 @@ public class AgentClient implements GameClient {
         } else if (message.payload() instanceof ActionResultPayload result && result.drinkerSeat() == snapshot.you().seatId()
                 && result.action() == ActionType.TOAST_OTHER && result.drinkResult() == DrinkResult.POISON) {
             lastPoisoner = result.actorSeat();
-        } else if (message.payload() instanceof ChatBroadcastPayload chat && Objects.equals(chat.targetSeat(), snapshot.you().seatId())
+            agentManager.notifyBrain(this, "action_result", result);
+        } else if (message.payload() instanceof ItemUsedPayload item && agentManager.bridgeEnabled()) {
+            if (item.actorSeat() == snapshot.you().seatId()) itemsUsed++;
+            if (item.itemType() == ItemType.HANDCUFF && Objects.equals(item.targetSeat(), snapshot.you().seatId())) {
+                agentManager.notifyBrain(this, "item_used", item);
+            }
+        } else if (message.payload() instanceof AccuseResultPayload accusation && accusation.targetSeat() == snapshot.you().seatId()) {
+            agentManager.notifyBrain(this, "accuse_result", accusation);
+        } else if (!agentManager.bridgeEnabled() && message.payload() instanceof ChatBroadcastPayload chat && Objects.equals(chat.targetSeat(), snapshot.you().seatId())
                 && (chat.phraseId() == ChatPhrase.DARE_DRINK || chat.phraseId() == ChatPhrase.ASK_PEEK)) {
             replyTo(chat.seatId());
         }
@@ -73,6 +95,14 @@ public class AgentClient implements GameClient {
     private void onSnapshot(RoomSnapshot view) {
         var previous = snapshot;
         snapshot = view;
+        if (agentManager.bridgeEnabled()) {
+            if (previous != null) {
+                view.you().chatOptions().stream()
+                        .filter(o -> o.phraseId() == ChatPhrase.REMEMBER_TOAST && !previous.you().chatOptions().contains(o))
+                        .findFirst().ifPresent(o -> agentManager.rememberToast(this, o));
+            }
+            return;
+        }
         if (previous != null && ThreadLocalRandom.current().nextBoolean()) {
             view.you().chatOptions().stream()
                     .filter(option -> option.targetSeat() != null || option.phraseId() == ChatPhrase.SAW_THE_CUP)

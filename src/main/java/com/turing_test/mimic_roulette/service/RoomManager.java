@@ -1,5 +1,6 @@
 package com.turing_test.mimic_roulette.service;
 
+import com.turing_test.mimic_roulette.agent.AiBrainClient;
 import com.turing_test.mimic_roulette.client.ClientRegistry;
 import com.turing_test.mimic_roulette.client.GameClient;
 import com.turing_test.mimic_roulette.common.BizException;
@@ -36,6 +37,7 @@ public class RoomManager {
     private final ClientRegistry clients;
     private final TaskScheduler scheduler;
     private final NicknameGenerator names;
+    private final AiBrainClient aiBrain;
 
     private final Map<String, Room> rooms = new ConcurrentHashMap<>();
 
@@ -144,6 +146,10 @@ public class RoomManager {
         });
     }
 
+    void resetBrain(Room room) {
+        aiBrain.reset(room.getRoomId());
+    }
+
     public void dissolve(Room room) {
         List<GameClient> connected;
         synchronized (room) {
@@ -152,6 +158,9 @@ public class RoomManager {
             }
             connected = List.copyOf(clients.clientsOf(room.getRoomId()));
             clients.removeRoom(room.getRoomId());
+            if (room.getState() != GameState.GAME_OVER) {
+                resetBrain(room);
+            }
             rooms.remove(room.getRoomId(), room);
         }
         connected.forEach(client -> client.close(CloseCodes.ROOM_CLOSED));

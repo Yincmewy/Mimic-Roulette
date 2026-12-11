@@ -6,6 +6,7 @@ import com.turing_test.mimic_roulette.protocol.ws.Audit;
 import com.turing_test.mimic_roulette.protocol.ws.server.AiThoughtPayload;
 import com.turing_test.mimic_roulette.protocol.ws.server.ActionResultPayload;
 import com.turing_test.mimic_roulette.protocol.ws.server.ChatBroadcastPayload;
+import com.turing_test.mimic_roulette.protocol.ws.server.GameOverPayload.Highlight;
 import lombok.Getter;
 import lombok.Setter;
 
@@ -51,6 +52,29 @@ public class Room {
     private final List<Audit.Result> auditHistory = new ArrayList<>();
     private final Deque<AiThoughtPayload> commentary = new ArrayDeque<>();
     private final Deque<ChatBroadcastPayload> recentChats = new ArrayDeque<>();
+
+    public record DecisionNote(int seatId, String innerThought, boolean isBluff, int dramaScore) {}
+    public record HighlightCandidate(Highlight highlight, boolean isBluff, int dramaScore) {}
+
+    private final List<HighlightCandidate> highlightCandidates = new ArrayList<>();
+    private DecisionNote pendingHighlight;
+    private String turnChat;
+
+    public void prepareHighlight(int seatId, String innerThought, boolean isBluff, int dramaScore) {
+        pendingHighlight = new DecisionNote(seatId, innerThought, isBluff, dramaScore);
+    }
+
+    public void clearPendingHighlight() {
+        pendingHighlight = null;
+    }
+
+    // The legacy narrator may finish after another turn. Update only its own settled action.
+    public void narrateHighlight(int index, String line) {
+        var candidate = highlightCandidates.get(index);
+        var old = candidate.highlight();
+        var narrated = new Highlight(old.seatId(), old.round(), old.publicChat(), line, old.truth());
+        highlightCandidates.set(index, new HighlightCandidate(narrated, candidate.isBluff(), candidate.dramaScore()));
+    }
 
     public Room(String roomId, String screenKey, int aiCount) {
         this.roomId = roomId;

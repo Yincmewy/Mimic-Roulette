@@ -6,6 +6,7 @@ import com.turing_test.mimic_roulette.config.MimicProperties;
 import com.turing_test.mimic_roulette.common.BizException;
 import com.turing_test.mimic_roulette.common.ErrorCode;
 import com.turing_test.mimic_roulette.model.ClientIdentity;
+import com.turing_test.mimic_roulette.model.Cup;
 import com.turing_test.mimic_roulette.model.ClientRole;
 import com.turing_test.mimic_roulette.model.Room;
 import com.turing_test.mimic_roulette.model.Seat;
@@ -349,10 +350,61 @@ class GameRulesTests {
         assertThat(seat(1).getHp()).isEqualTo(after);
         assertThat(seat(1).getAccuseLeft()).isZero();
         assertThat(room.getState()).isEqualTo(GameState.GAME_OVER);
-        assertThat(lastEvent(ServerEvent.GAME_OVER, GameOverPayload.class).reason()).isEqualTo(EndReason.ALL_AI_ELIMINATED);
+        var gameOver = lastEvent(ServerEvent.GAME_OVER, GameOverPayload.class);
+        assertThat(gameOver.reason()).isEqualTo(EndReason.ALL_AI_ELIMINATED);
+        assertThat(gameOver.highlights()).containsExactly(new GameOverPayload.Highlight(2, room.getRound(),
+                "2号指认3号成功", "这一局止于指认，桌上这杯还没喝。", room.getDrinks().get(0).result()));
         oldTurn.run();
         assertThat(room.getDrinks()).hasSize(6);
         verify(broadcaster, never()).broadcast(same(room), eq(ServerEvent.ACTION_RESULT), any());
+    }
+
+    @Test
+    void earlyFailedAccusationByLastAiRecordsItsOwnSeatAndTheUndrunkCup() {
+        seat(2).setAlive(false);
+        seat(2).setHp(0);
+        seat(3).setHp(2);
+        moveCup(DrinkResult.SAFE, 0);
+        accuse(3, 0).run();
+        advance();
+
+        var outcome = lastEvent(ServerEvent.GAME_OVER, GameOverPayload.class);
+        assertThat(outcome.highlights()).containsExactly(new GameOverPayload.Highlight(
+                3, room.getRound(), "4号指认1号失败", "这一局止于指认，桌上这杯还没喝。", DrinkResult.SAFE));
+        verify(broadcaster, never()).broadcast(same(room), eq(ServerEvent.ACTION_RESULT), any());
+    }
+
+    @Test
+    void gameOverSelectsBluffsThenDramaFromSettledActionsAndUsesRealChat() {
+        room.setCurrentTurnSeat(2);
+        seat(1).setAlive(false);
+        seat(1).setHp(0);
+        seat(0).setHp(1);
+        room.getDrinks().clear();
+        room.getDrinks().addAll(Collections.nCopies(3, new Cup(DrinkResult.SAFE, false)));
+        room.getDrinks().add(new Cup(DrinkResult.POISON, false));
+        String[] thoughts = {"先试一杯", "希望他们看走眼", "继续自饮", "这份毒酒是留给你的"};
+        int[] scores = {10, 8, 4, 10};
+        for (int i = 0; i < thoughts.length; i++) {
+            room.prepareHighlight(2, thoughts[i], i == 1 || i == 3, scores[i]);
+            if (i == 3) {
+                game.chat(room, player(2), new ChatMessagePayload("DARE_DRINK", 0)).run();
+                toast(2, 0);
+            } else {
+                self(2);
+            }
+            room.clearPendingHighlight();
+            advance();
+            if (room.getState() == GameState.AUDIT_VOTE) advance();
+        }
+
+        var ranked = lastEvent(ServerEvent.GAME_OVER, GameOverPayload.class).highlights();
+        assertThat(ranked).extracting(GameOverPayload.Highlight::innerThought)
+                .containsExactly(thoughts[3], thoughts[1], thoughts[0]);
+        assertThat(ranked.get(0)).isEqualTo(new GameOverPayload.Highlight(
+                2, room.getRound(), "别怂，你喝啊？", thoughts[3], DrinkResult.POISON));
+        assertThat(ranked.get(1).publicChat()).isEqualTo("3号自饮");
+        assertThat(ranked.get(1).truth()).isEqualTo(DrinkResult.SAFE);
     }
 
     @Test
@@ -401,6 +453,11 @@ class GameRulesTests {
         GameOverPayload outcome = lastEvent(ServerEvent.GAME_OVER, GameOverPayload.class);
         assertThat(outcome.reason()).isEqualTo(reason);
         assertThat(outcome.winner()).isEqualTo(humansWin ? Camp.HUMAN : Camp.AI);
+        assertThat(outcome.highlights()).singleElement().satisfies(highlight -> {
+            assertThat(highlight.publicChat()).isEqualTo((actor + 1) + "号向" + (target + 1) + "号敬酒");
+            assertThat(highlight.innerThought()).isNotBlank();
+            assertThat(highlight.truth()).isEqualTo(DrinkResult.POISON);
+        });
         assertThat(room.getState()).isEqualTo(GameState.GAME_OVER);
         assertThat(room.getCurrentTurnSeat()).isNull();
         assertThat(room.getDeadline()).isNull();

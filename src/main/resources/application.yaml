@@ -3,6 +3,11 @@ spring:
     name: Mimic Roulette
 
 mimic:
+  ai-brain:
+    enabled: ${AI_BRAIN_ENABLED:false}
+    base-url: ${AI_BRAIN_BASE_URL:http://127.0.0.1:8001}
+    demo-mode: ${AI_BRAIN_DEMO_MODE:false}
+    timeout-ms: ${AI_BRAIN_TIMEOUT_MS:2800}
   audit-every-drinks: 2
   max-audits: 2
   models:
