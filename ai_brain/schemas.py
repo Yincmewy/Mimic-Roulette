@@ -21,7 +21,7 @@ class Seat(BaseModel):
     model_config = STRICT
 
     seat_id: SeatId
-    nickname: Annotated[str, StringConstraints(min_length=1, max_length=8)]
+    nickname: Annotated[str, StringConstraints(min_length=1, max_length=32)]
     hp: Count
     alive: bool
     handcuffed: bool
