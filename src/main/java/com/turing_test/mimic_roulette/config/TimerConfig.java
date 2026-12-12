@@ -5,8 +5,18 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+
 @Configuration
 public class TimerConfig {
+    @Bean(destroyMethod = "shutdown")
+    public ExecutorService wsSender() {
+        return new ThreadPoolExecutor(8, 8, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(512));
+    }
+
     @Bean
     @Primary
     public ThreadPoolTaskScheduler gameScheduler() {

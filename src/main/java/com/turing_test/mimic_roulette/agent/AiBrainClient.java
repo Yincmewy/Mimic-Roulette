@@ -12,9 +12,7 @@ import tools.jackson.databind.PropertyNamingStrategies;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.net.URI;
-import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
@@ -30,10 +28,13 @@ public class AiBrainClient {
     private final AiBrainProperties config;
     private final JsonMapper json = JsonMapper.builder()
             .propertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE).build();
-    private final HttpClient http = HttpClient.newHttpClient();
+    private final ModelHttp http;
     private final Map<String, CompletableFuture<Void>> pending = new HashMap<>();
 
-    public AiBrainClient(AiBrainProperties config) { this.config = config; }
+    public AiBrainClient(AiBrainProperties config) {
+        this.config = config;
+        this.http = new ModelHttp(Duration.ofMillis(config.timeoutMs()), 64);
+    }
 
     public boolean enabled() { return config.enabled(); }
 
@@ -131,8 +132,7 @@ public class AiBrainClient {
                 .timeout(timeout).header("Content-Type", "application/json")
                 .POST(body == null ? HttpRequest.BodyPublishers.noBody()
                         : HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(body))).build();
-        return http.sendAsync(request, HttpResponse.BodyHandlers.ofString())
-                .orTimeout(timeout.toNanos(), TimeUnit.NANOSECONDS)
+        return http.send(request)
                 .thenApply(response -> {
                     if (response.statusCode() != 200) throw new IllegalStateException("HTTP " + response.statusCode());
                     return response.body();

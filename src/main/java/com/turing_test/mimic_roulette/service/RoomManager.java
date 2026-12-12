@@ -15,6 +15,7 @@ import com.turing_test.mimic_roulette.protocol.enums.GameState;
 import com.turing_test.mimic_roulette.protocol.rest.JoinRoomRequest;
 import com.turing_test.mimic_roulette.protocol.rest.JoinRoomResponse;
 import com.turing_test.mimic_roulette.protocol.ws.ServerEvent;
+import com.turing_test.mimic_roulette.protocol.ws.ServerMessage;
 import com.turing_test.mimic_roulette.protocol.ws.server.SeatPresencePayload;
 import com.turing_test.mimic_roulette.ws.CloseCodes;
 import lombok.RequiredArgsConstructor;
@@ -39,14 +40,22 @@ public class RoomManager {
     private final NicknameGenerator names;
     private final AiBrainClient aiBrain;
 
+    private static final int ROOM_IDS = 10_000;
     private final Map<String, Room> rooms = new ConcurrentHashMap<>();
 
     public Room createRoom(int aiCount) {
-        Room room;
-        do {
-            room = new Room(Tokens.roomId(), Tokens.screenKey(), aiCount);
-        } while (rooms.putIfAbsent(room.getRoomId(), room) != null);
-        return room;
+        int first = Integer.parseInt(Tokens.roomId());
+        for (int offset = 0; offset < ROOM_IDS; offset++) {
+            String id = String.format(java.util.Locale.ROOT, "%04d", (first + offset) % ROOM_IDS);
+            if (rooms.containsKey(id)) continue;
+            Room room = new Room(id, Tokens.screenKey(), aiCount);
+            synchronized (room) {
+                if (rooms.putIfAbsent(id, room) != null) continue;
+                expireEmptyLobby(room);
+                return room;
+            }
+        }
+        throw new BizException(ErrorCode.ROOM_FULL, "暂无空闲房间号，请稍后再试");
     }
 
     public Room getRoom(String roomId) {
@@ -65,6 +74,7 @@ public class RoomManager {
         Room room = getRoom(roomId);
         String name = request.nickname();
         synchronized (room) {
+            if (rooms.get(roomId) != room) throw new BizException(ErrorCode.ROOM_NOT_FOUND);
             if (room.getState() != GameState.LOBBY) {
                 throw new BizException(ErrorCode.GAME_ALREADY_STARTED);
             }
@@ -79,6 +89,7 @@ public class RoomManager {
             Seat seat = new Seat(id, Tokens.playerToken(), name, Camp.HUMAN);
             room.getSeats().add(seat);
             expireIfOffline(room, seat);
+            expireEmptyLobby(room);
             broadcaster.snapshotToAll(room);
             return new JoinRoomResponse(seat.getToken(), seat.getSeatId(), name);
         }
@@ -92,6 +103,7 @@ public class RoomManager {
                 throw new BizException(ErrorCode.INVALID_TOKEN);
             }
             Optional<GameClient> previous = clients.register(client);
+            if (room.getState() == GameState.LOBBY) room.getPhaseTimer().cancel();
             if (who.isScreen()) {
                 broadcaster.snapshotTo(room, who);
             } else {
@@ -108,6 +120,10 @@ public class RoomManager {
                     presence(room, seat);
                 }
             }
+            // A client disconnected during settlement missed the one-shot final reveal.
+            if (room.getGameOver() != null) {
+                client.deliver(ServerMessage.direct(ServerEvent.GAME_OVER, room.getGameOver()));
+            }
             return previous;
         }
     }
@@ -119,9 +135,9 @@ public class RoomManager {
             return;
         }
         synchronized (room) {
-            if (!clients.unregister(client) || who.isScreen()) {
-                return;
-            }
+            if (!clients.unregister(client)) return;
+            expireEmptyLobby(room);
+            if (who.isScreen()) return;
             room.findByToken(who.token()).ifPresent(seat -> {
                 seat.setConnected(false);
                 presence(room, seat);
@@ -136,6 +152,14 @@ public class RoomManager {
     private void presence(Room room, Seat seat) {
         broadcaster.broadcast(room, ServerEvent.SEAT_PRESENCE,
                 new SeatPresencePayload(seat.getSeatId(), seat.isConnected()));
+    }
+
+    // A lobby with no sockets (even one that was never opened) must release its four-digit ID.
+    private void expireEmptyLobby(Room room) {
+        if (room.getState() == GameState.LOBBY && clients.clientsOf(room.getRoomId()).isEmpty()) {
+            room.getPhaseTimer().arm(scheduler, room, scheduler.getClock().instant().plusSeconds(1800),
+                    () -> dissolve(room));
+        }
     }
 
     private void expireIfOffline(Room room, Seat seat) {
@@ -156,10 +180,14 @@ public class RoomManager {
             if (rooms.get(room.getRoomId()) != room) {
                 return;
             }
+            room.getPhaseTimer().cancel();
+            room.getSeats().forEach(seat -> seat.getLobbyExpiry().cancel());
             connected = List.copyOf(clients.clientsOf(room.getRoomId()));
             clients.removeRoom(room.getRoomId());
             if (room.getState() != GameState.GAME_OVER) {
                 resetBrain(room);
+                room.setState(GameState.GAME_OVER);
+                room.setAudit(null);
             }
             rooms.remove(room.getRoomId(), room);
         }

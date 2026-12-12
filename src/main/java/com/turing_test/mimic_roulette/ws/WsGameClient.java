@@ -9,11 +9,13 @@ import org.springframework.scheduling.TaskScheduler;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
-import org.springframework.web.socket.handler.ConcurrentWebSocketSessionDecorator;
-import org.springframework.web.socket.handler.SessionLimitExceededException;
+import org.springframework.web.socket.adapter.NativeWebSocketSession;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
+import java.util.ArrayDeque;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.RejectedExecutionException;
 
 /**
  * 真人玩家 / 大屏的 WebSocket 连接
@@ -27,15 +29,25 @@ public class WsGameClient implements GameClient {
     private final ClientIdentity identity;
     private final WebSocketSession session;
     private final JsonMapper jsonMapper;
+    private final ExecutorService sender;
+    private final ArrayDeque<TextMessage> outgoing = new ArrayDeque<>();
+    private int queuedBytes;
 
     private final TaskScheduler scheduler;
     private final DeadlineTimer readTimeout = new DeadlineTimer();
 
-    public WsGameClient(ClientIdentity identity, WebSocketSession session, JsonMapper jsonMapper, TaskScheduler scheduler) {
+    public WsGameClient(ClientIdentity identity, WebSocketSession session, JsonMapper jsonMapper,
+                        TaskScheduler scheduler, ExecutorService sender) {
         this.scheduler = scheduler;
         this.identity = identity;
-        // 多线程同时广播时保证发送串行
-        this.session = new ConcurrentWebSocketSessionDecorator(session, SEND_TIME_LIMIT_MS, BUFFER_SIZE_LIMIT);
+        this.sender = sender;
+        this.session = session;
+        if (session instanceof NativeWebSocketSession nativeSession) {
+            var socket = nativeSession.getNativeSession(jakarta.websocket.Session.class);
+            if (socket != null) {
+                socket.getUserProperties().put("org.apache.tomcat.websocket.BLOCKING_SEND_TIMEOUT", (long) SEND_TIME_LIMIT_MS);
+            }
+        }
         this.jsonMapper = jsonMapper;
     }
 
@@ -60,10 +72,40 @@ public class WsGameClient implements GameClient {
         if (!session.isOpen()) {
             return;
         }
+        var frame = new TextMessage(jsonMapper.writeValueAsBytes(message));
+        // One writer per session. Never wait for a socket while holding the room lock.
+        synchronized (outgoing) {
+            if (queuedBytes + frame.getPayloadLength() <= BUFFER_SIZE_LIMIT) {
+                outgoing.addLast(frame);
+                queuedBytes += frame.getPayloadLength();
+                if (outgoing.size() > 1) return;
+                try {
+                    sender.execute(this::flush);
+                    return;
+                } catch (RejectedExecutionException busy) {
+                    log.warn("WebSocket sender saturated");
+                }
+            }
+        }
+        close(CloseStatus.SESSION_NOT_RELIABLE);
+    }
+
+    private void flush() {
         try {
-            session.sendMessage(new TextMessage(jsonMapper.writeValueAsString(message)));
-        } catch (IOException | IllegalStateException | SessionLimitExceededException e) {
-            log.warn("发送失败 room={} event={}: {}", identity.roomId(), message.event(), e.getMessage());
+            while (session.isOpen()) {
+                TextMessage next;
+                synchronized (outgoing) {
+                    next = outgoing.getFirst();
+                }
+                session.sendMessage(next);
+                synchronized (outgoing) {
+                    queuedBytes -= outgoing.removeFirst().getPayloadLength();
+                    if (outgoing.isEmpty()) return;
+                }
+            }
+        } catch (IOException | IllegalStateException error) {
+            log.warn("WebSocket write failed room={} type={}", identity.roomId(), error.getClass().getSimpleName());
+            close(CloseStatus.SESSION_NOT_RELIABLE);
         }
     }
 

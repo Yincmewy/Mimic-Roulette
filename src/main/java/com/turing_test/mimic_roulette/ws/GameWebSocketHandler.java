@@ -21,6 +21,8 @@ import org.springframework.web.socket.handler.TextWebSocketHandler;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.util.concurrent.ExecutorService;
+
 /**
  * /ws 入口：连接生命周期 + 消息解包，业务分发交给 EventRouter
  */
@@ -32,6 +34,7 @@ public class GameWebSocketHandler extends TextWebSocketHandler {
     private static final String ATTR_CLIENT = "client";
 
     private final TaskScheduler scheduler;
+    private final ExecutorService wsSender;
     private final EventRouter eventRouter;
     private final RoomManager rooms;
     private final JsonMapper jsonMapper;
@@ -43,7 +46,7 @@ public class GameWebSocketHandler extends TextWebSocketHandler {
             session.close(CloseCodes.INVALID_TOKEN);
             return;
         }
-        WsGameClient client = new WsGameClient(identity, session, jsonMapper, scheduler);
+        WsGameClient client = new WsGameClient(identity, session, jsonMapper, scheduler, wsSender);
         session.getAttributes().put(ATTR_CLIENT, client);
         client.received();
         try {

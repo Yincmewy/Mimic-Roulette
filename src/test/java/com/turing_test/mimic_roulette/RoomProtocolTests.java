@@ -33,6 +33,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ExecutorService;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -43,6 +44,7 @@ class RoomProtocolTests {
     @Autowired GameWebSocketHandler handler;
     @Autowired JsonMapper json;
     @Autowired Validator validator;
+    @MockitoBean(name = "wsSender") ExecutorService sender;
     @MockitoBean(name = "gameScheduler") ThreadPoolTaskScheduler scheduler;
 
     private final Instant now = Instant.parse("2026-12-08T00:00:00Z");
@@ -51,6 +53,10 @@ class RoomProtocolTests {
 
     @BeforeEach
     void clock() {
+        doAnswer(call -> {
+            call.getArgument(0, Runnable.class).run();
+            return null;
+        }).when(sender).execute(any());
         when(scheduler.getClock()).thenReturn(Clock.fixed(now, ZoneOffset.UTC));
         when(scheduler.schedule(any(Runnable.class), any(Instant.class))).thenAnswer(call -> {
             timers.add(new Timer(call.getArgument(1), call.getArgument(0)));
@@ -270,6 +276,60 @@ class RoomProtocolTests {
         player.disconnect();
         Socket reconnected = new Socket(room, human.playerToken());
         assertThat(reconnected.lastSnapshot().path("recentChats")).containsExactly(question, reply);
+    }
+
+    @Test
+    void slowPeerHasOneQueuedWriterAndOrderedFrames() throws Exception {
+        List<Runnable> writes = new ArrayList<>();
+        doAnswer(call -> writes.add(call.getArgument(0, Runnable.class))).when(sender).execute(any());
+        Room room = rooms.createRoom(2);
+        Socket screen = new Socket(room, room.getScreenKey());
+        screen.send("ping", Map.of());
+        screen.send("sync_request", Map.of());
+        assertThat(screen.messages).isEmpty();
+        assertThat(writes).hasSize(1);
+        writes.get(0).run();
+        assertThat(screen.events()).containsExactly("room_snapshot", "pong", "ack", "room_snapshot");
+    }
+
+    @Test
+    void idleLobbyExpiresOnlyWhileEmptyAndDissolutionInvalidatesSeatTimers() throws Exception {
+        Room room = rooms.createRoom(2);
+        var initialExpiry = lastTimer(1800);
+        Socket screen = new Socket(room, room.getScreenKey());
+        initialExpiry.run();
+        assertThat(rooms.getRoom(room.getRoomId())).isSameAs(room);
+        screen.disconnect();
+        var expired = lastTimer(1800);
+        join(room);
+        expired.run();
+        assertThat(rooms.getRoom(room.getRoomId())).isSameAs(room);
+        var seatExpiry = lastTimer(30);
+        lastTimer(1800).run();
+        assertThat(rooms.authenticate(room.getRoomId(), room.getScreenKey())).isEmpty();
+        seatExpiry.run();
+        assertThat(room.getSeats()).hasSize(1);
+    }
+
+    @Test
+    void reconnectAfterFinalRevealReceivesTheOriginalRecapAfterTheSnapshot() throws Exception {
+        Room room = rooms.createRoom(2);
+        Socket screen = new Socket(room, room.getScreenKey());
+        var first = join(room);
+        join(room);
+        screen.send("host_start", Map.of());
+        for (var seat : room.getSeats()) {
+            if (seat.getCamp() == Camp.AI) seat.setAlive(false);
+        }
+        lastTimer(3).run();
+        lastTimer(25).run();
+        lastTimer(3).run();
+        JsonNode original = screen.messages.stream().filter(m -> m.path("event").asString().equals("game_over"))
+                .findFirst().orElseThrow().path("payload");
+        Socket rejoined = new Socket(room, first.playerToken());
+        assertThat(rejoined.events()).containsExactly("room_snapshot", "seat_presence", "game_over");
+        assertThat(rejoined.lastSnapshot().has("godView")).isFalse();
+        assertThat(rejoined.messages.get(2).path("payload")).isEqualTo(original);
     }
 
     @Test

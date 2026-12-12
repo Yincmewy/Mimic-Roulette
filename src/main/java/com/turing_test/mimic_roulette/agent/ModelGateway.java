@@ -7,17 +7,16 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.net.URI;
-import java.net.http.*;
+import java.net.http.HttpRequest;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeUnit;
 
 @Component
 @Slf4j
 public class ModelGateway {
-    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
+    private final ModelHttp http = new ModelHttp(Duration.ofSeconds(2), 64);
     private final JsonMapper json;
     private final ModelProperties models;
 
@@ -66,7 +65,7 @@ public class ModelGateway {
             var request = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(3))
                     .header("Authorization", "Bearer " + provider.apiKey()).header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body))).build();
-            return http.sendAsync(request, HttpResponse.BodyHandlers.ofString()).orTimeout(3, TimeUnit.SECONDS)
+            return http.send(request)
                     .thenApply(response -> {
                         if (response.statusCode() != 200) {
                             log.warn("模型请求失败 model={} status={}", provider.model(), response.statusCode());
