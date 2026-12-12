@@ -1,4 +1,4 @@
-# Without switches, run the original foreground Gradle task and forward its arguments.
+﻿# Without switches, run the original foreground Gradle task and forward its arguments.
 param([switch]$WithAiBrain, [switch]$Demo, [switch]$WithFrontend, [switch]$Lan)
 
 $ErrorActionPreference = 'Stop'
@@ -15,16 +15,137 @@ function Set-LaunchEnv($name, $value) {
     [Environment]::SetEnvironmentVariable($name, $value)
 }
 
+function Find-JavaHome {
+    $roots = @(
+        $env:JAVA_HOME
+        "$env:ProgramFiles\JetBrains\*\jbr"
+        "$env:ProgramFiles\Java\jdk*"
+        "$env:ProgramFiles\Eclipse Adoptium\jdk*"
+        "$env:ProgramFiles\Microsoft\jdk*"
+        "$env:USERPROFILE\.jdks\*"
+        Get-Command java.exe -All -ErrorAction SilentlyContinue | ForEach-Object { Split-Path -Parent (Split-Path -Parent $_.Source) }
+    )
+    foreach ($root in $roots) {
+        if (-not $root) { continue }
+        foreach ($candidate in (Get-Item -Path $root -ErrorAction SilentlyContinue)) {
+            $jdk = $candidate.FullName
+            if (-not (Test-Path -LiteralPath "$jdk\bin\javac.exe" -PathType Leaf)) { continue }
+            if (-not (Test-Path -LiteralPath "$jdk\bin\java.exe" -PathType Leaf)) { continue }
+            # java -version writes to stderr even on success in Windows PowerShell.
+            $probe = [Diagnostics.ProcessStartInfo]::new("$jdk\bin\java.exe", '-version')
+            $probe.UseShellExecute = $false
+            $probe.CreateNoWindow = $true
+            $probe.RedirectStandardError = $true
+            $probe.RedirectStandardOutput = $true
+            try { $jvm = [Diagnostics.Process]::Start($probe) }
+            catch [System.ComponentModel.Win32Exception] { continue }
+            try {
+                if (-not $jvm.WaitForExit(5000)) { $jvm.Kill(); continue }
+                $version = $jvm.StandardError.ReadToEnd() + $jvm.StandardOutput.ReadToEnd()
+                if ($jvm.ExitCode -eq 0 -and $version -match 'version "(\d+)' -and [int]$Matches[1] -ge 17) {
+                    return $jdk
+                }
+            } finally { $jvm.Dispose() }
+        }
+    }
+    throw '找不到可用的 JDK 17 或更高版本。请安装完整 JDK，将 JAVA_HOME 指向含 bin\java.exe 与 bin\javac.exe 的目录。'
+}
+
+# A Windows job owns the entire tree, including grandchildren after Gradle's wrapper exits.
+# Drain both pipes asynchronously into a bounded in-memory tail (no temporary log files).
+function Initialize-ChildProcess {
+    if ('MimicChildProcess' -as [type]) { return }
+    Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+
+public sealed class MimicChildProcess : Process {
+    [DllImport("kernel32.dll", SetLastError=true)]
+    static extern SafeFileHandle CreateJobObject(IntPtr attributes, string name);
+    [DllImport("kernel32.dll", SetLastError=true)]
+    static extern bool SetInformationJobObject(SafeFileHandle job, int type, byte[] limits, int size);
+    [DllImport("kernel32.dll", SetLastError=true)]
+    static extern bool AssignProcessToJobObject(SafeFileHandle job, IntPtr process);
+    readonly SafeFileHandle job = CreateJobObject(IntPtr.Zero, null);
+    readonly Queue<string> lines = new Queue<string>();
+
+    void Capture(object sender, DataReceivedEventArgs e) {
+        if (e.Data == null) return;
+        lock (lines) {
+            if (lines.Count == 40) lines.Dequeue();
+            lines.Enqueue(e.Data);
+        }
+    }
+    public string[] Tail() { lock (lines) return lines.ToArray(); }
+
+    public void Launch(string executable, string args, string directory) {
+        // JOBOBJECT_EXTENDED_LIMIT_INFORMATION: LimitFlags follows two LARGE_INTEGERs.
+        var limits = new byte[IntPtr.Size == 8 ? 144 : 112];
+        BitConverter.GetBytes(0x2000).CopyTo(limits, 16);  // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if (job.IsInvalid || !SetInformationJobObject(job, 9, limits, limits.Length))
+            throw new Win32Exception();
+        StartInfo = new ProcessStartInfo(executable, args) {
+            WorkingDirectory = directory, CreateNoWindow = true, UseShellExecute = false,
+            RedirectStandardOutput = true, RedirectStandardError = true
+        };
+        OutputDataReceived += Capture;
+        ErrorDataReceived += Capture;
+        Start();
+        if (!AssignProcessToJobObject(job, Handle)) {
+            var error = new Win32Exception();
+            if (!HasExited) Kill();
+            throw error;
+        }
+        BeginOutputReadLine();
+        BeginErrorReadLine();
+    }
+    protected override void Dispose(bool disposing) {
+        if (disposing) job.Dispose();
+        base.Dispose(disposing);
+    }
+}
+'@
+}
+
 function Start-Child($label, $executable, $arguments, $directory) {
-    $children[$label] = Start-Process -FilePath $executable -ArgumentList $arguments `
-        -WorkingDirectory $directory -WindowStyle Hidden -PassThru
+    $children[$label] = [MimicChildProcess]::new()
+    $children[$label].Launch($executable, ($arguments -join ' '), $directory)
+}
+
+function Stop-WithDiagnostics($label, $reason) {
+    $secrets = @(foreach ($name in 'DASHSCOPE_API_KEY','SILICONFLOW_API_KEY','LLM_API_KEY') {
+        [Environment]::GetEnvironmentVariable($name)
+    })
+    $dotenv = Join-Path $PSScriptRoot 'ai_brain/.env'
+    if (Test-Path -LiteralPath $dotenv) {
+        $secrets += @(Get-Content -LiteralPath $dotenv | ForEach-Object {
+            if ($_ -match '^\s*(?:export\s+)?\w+_API_KEY\s*=\s*["'']?([^\s"'']+)') { $Matches[1] }
+        })
+    }
+    Write-Host "[$label] stdout + stderr (last 40 lines)"
+    $tail = $children[$label].Tail()
+    if (-not $tail.Count) {
+        $info = $children[$label].StartInfo
+        Write-Host "子进程未输出日志。程序 $($info.FileName)，工作目录 $($info.WorkingDirectory)，JDK $env:JAVA_HOME"
+    }
+    foreach ($line in $tail) {
+        foreach ($secret in $secrets) {
+            if ($secret) { $line = $line.Replace($secret, '[redacted]') }
+        }
+        Write-Host ($line -replace '(?i)\b(?:s[k]-|Bearer\s+)\S+', '[redacted]')
+    }
+    throw "$label $reason"
 }
 
 function Wait-Ready($label, $url, $seconds) {
     $deadline = [DateTime]::UtcNow.AddSeconds($seconds)
     do {
         foreach ($name in $children.Keys) {
-            if ($children[$name].HasExited) { throw "$name exited with code $($children[$name].ExitCode)." }
+            if ($children[$name].HasExited) { Stop-WithDiagnostics $name "exited with code $($children[$name].ExitCode)." }
         }
         try {
             if ((Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 2).StatusCode -eq 200) {
@@ -36,7 +157,7 @@ function Wait-Ready($label, $url, $seconds) {
         }
         Start-Sleep -Milliseconds 300
     } while ([DateTime]::UtcNow -lt $deadline)
-    throw "$label did not become ready at $url within $seconds seconds."
+    Stop-WithDiagnostics $label "did not become ready at $url within $seconds seconds."
 }
 
 Push-Location $PSScriptRoot
@@ -50,6 +171,10 @@ try {
             if ($busy -contains $port) { throw "Port $port is already in use. Stop its owner or free the port before launching." }
         }
     }
+
+    Set-LaunchEnv CLASSPATH $null
+    Set-LaunchEnv JAVA_HOME (Find-JavaHome)
+    if ($managed) { Initialize-ChildProcess }
 
     if ($startFrontend) {
         $frontendDir = Join-Path $PSScriptRoot 'frontend'
@@ -114,11 +239,9 @@ try {
         & .\gradlew.bat --no-daemon bootRun @args
         $result = $LASTEXITCODE
     } else {
-        # Give Gradle its own process tree so Ctrl+C can also stop its daemon and JVM.
-        $quotedArgs = foreach ($arg in $args) { "'" + ([string]$arg).Replace("'","''") + "'" }
-        $command = '& .\gradlew.bat --no-daemon bootRun ' + ($quotedArgs -join ' ') + '; exit $LASTEXITCODE'
-        $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
-        Start-Child 'Java' 'powershell.exe' @('-NoProfile','-NonInteractive','-EncodedCommand',$encoded) $PSScriptRoot
+        # Run the batch wrapper directly so its diagnostics flow into the same pipes.
+        $quotedArgs = foreach ($arg in $args) { '"' + ([string]$arg).Replace('"','""') + '"' }
+        Start-Child 'Java' $env:ComSpec (@('/d','/s','/c','.\gradlew.bat','--no-daemon','bootRun') + $quotedArgs) $PSScriptRoot
         Wait-Ready 'Java' 'http://127.0.0.1:8080/' 300
         if ($startFrontend) {
             Write-Host "Create a room: $webBase/#/join"
@@ -129,18 +252,15 @@ try {
         Write-Host 'Press Ctrl+C to stop the services started here.'
         while (-not $children.Java.HasExited) {
             foreach ($name in $children.Keys) {
-                if ($name -ne 'Java' -and $children[$name].HasExited) { throw "$name exited with code $($children[$name].ExitCode)." }
+                if ($name -ne 'Java' -and $children[$name].HasExited) { Stop-WithDiagnostics $name "exited with code $($children[$name].ExitCode)." }
             }
             Start-Sleep -Milliseconds 400
         }
         $result = $children.Java.ExitCode
+        if ($result -ne 0) { Stop-WithDiagnostics 'Java' "exited with code $result." }
     }
 } finally {
-    foreach ($process in $children.Values) {
-        if (-not $process.HasExited) {
-            & "$env:SystemRoot\System32\taskkill.exe" /PID $process.Id /T /F > $null
-        }
-    }
+    foreach ($process in $children.Values) { $process.Dispose() }
     foreach ($name in $previous.Keys) { [Environment]::SetEnvironmentVariable($name, $previous[$name]) }
     foreach ($name in $added) { [Environment]::SetEnvironmentVariable($name, $null) }
     Pop-Location
