@@ -139,6 +139,30 @@ class RoomProtocolTests {
     }
 
     @Test
+    void screenKeepsDistinctLobbyNicknamesThroughConfigChangesAndShuffle() throws Exception {
+        Room room = rooms.createRoom(2);
+        Socket screen = new Socket(room, room.getScreenKey());
+        var names = screen.lastSnapshot().at("/lobby/aiNicknames");
+        assertThat(names.size()).isEqualTo(2);
+        String first = names.get(0).asString();
+        String second = names.get(1).asString();
+        assertThat(first).isNotBlank().isNotEqualTo(second);
+        assertThat(second).isNotBlank();
+        screen.send("host_config", Map.of("aiCount", 1));
+        assertThat(screen.lastSnapshot().at("/lobby/aiNicknames").size()).isOne();
+        assertThat(screen.lastSnapshot().at("/lobby/aiNicknames/0").asString()).isEqualTo(first);
+        screen.send("host_config", Map.of("aiCount", 2));
+        Socket player = new Socket(room, join(room).playerToken());
+        join(room);
+        assertThat(player.lastSnapshot().path("lobby").has("aiNicknames")).isFalse();
+        assertThat(screen.lastSnapshot().at("/lobby/aiNicknames")).isEqualTo(names);
+        screen.send("host_start", Map.of());
+        assertThat(room.getSeats()).extracting(s -> s.getNickname()).doesNotHaveDuplicates();
+        assertThat(room.getSeats()).filteredOn(s -> s.getCamp() == Camp.AI)
+                .extracting(s -> s.getNickname()).containsExactlyInAnyOrder(first, second);
+    }
+
+    @Test
     void startsFromDocumentedPayloadAndKeepsLobbyNamesPrivate() throws Exception {
         Room room = rooms.createRoom(1);
         Socket screen = new Socket(room, room.getScreenKey());
@@ -176,6 +200,37 @@ class RoomProtocolTests {
         assertThat(player.lastSnapshot().path("state").asString()).isEqualTo("ACTION_RESOLVE");
         player.disconnect();
         assertThat(rooms.authenticate(room.getRoomId(), first.playerToken())).isPresent();
+    }
+
+    @Test
+    void auditBroadcastAndReconnectCarryTheSameMixedPairWithoutCampLabels() throws Exception {
+        Room room = rooms.createRoom(2);
+        Socket screen = new Socket(room, room.getScreenKey());
+        var token = join(room).playerToken();
+        Socket player = new Socket(room, token);
+        join(room);
+        screen.send("host_start", Map.of());
+        lastTimer(3).run();
+        for (int cup = 0; cup < 2; cup++) {
+            lastTimer(25).run();
+            lastTimer(3).run();
+        }
+        assertThat(player.lastSnapshot().path("state").asString()).isEqualTo("AUDIT_VOTE");
+        assertThat(player.events()).doesNotContain("audit_result");
+        lastTimer(10).run();
+        var result = player.messages.stream().filter(m -> m.path("event").asString().equals("audit_result"))
+                .findFirst().orElseThrow().path("payload");
+        assertThat(result.propertyNames()).containsExactlyInAnyOrder("auditId", "round", "topic", "votes", "checkedSeats", "aiCount");
+        assertThat(result.path("aiCount").asInt()).isOne();
+        var pair = result.path("checkedSeats");
+        assertThat(pair.size()).isEqualTo(2);
+        var camps = screen.lastSnapshot().at("/godView/camps");
+        assertThat(camps.path(pair.get(0).asString())).isNotEqualTo(camps.path(pair.get(1).asString()));
+        player.disconnect();
+        var reconnected = new Socket(room, token).lastSnapshot();
+        assertThat(reconnected.at("/auditHistory/0")).isEqualTo(result);
+        assertThat(reconnected.has("godView")).isFalse();
+        for (var seat : reconnected.path("seats")) assertThat(seat.path("revealed").isNull()).isTrue();
     }
 
     @Test

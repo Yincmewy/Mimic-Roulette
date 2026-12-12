@@ -319,7 +319,7 @@ function renderLobby(snap) {
   const cells = snap.seats.map(s =>
     `<div class="lobby-seat"><span class="dot ${s.connected ? 'on' : 'off'}"></span>${esc(s.nickname)}</div>`);
   for (let i = snap.seats.length; i < humanSlots; i++) cells.push('<div class="lobby-seat empty">等待扫码…</div>');
-  for (let i = 0; i < aiCount; i++) cells.push('<div class="lobby-seat bot">🎭 神秘酒客（AI）</div>');
+  for (let i = 0; i < aiCount; i++) cells.push(`<div class="lobby-seat bot">${esc(snap.lobby?.aiNicknames?.[i] ?? '神秘酒客')}</div>`);
   $('#lobbySeats').innerHTML = cells.join('');
 
   const fill = 4 - humanJoined;

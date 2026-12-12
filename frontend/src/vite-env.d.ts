@@ -8,3 +8,8 @@ interface ImportMetaEnv {
 interface ImportMeta {
   readonly env: ImportMetaEnv
 }
+
+declare module 'virtual:tavern-sounds' {
+  export const clips: Record<string, string>
+  export const voices: Record<string, string[]>
+}

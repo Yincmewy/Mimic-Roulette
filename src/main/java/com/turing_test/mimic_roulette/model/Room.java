@@ -26,11 +26,14 @@ import java.util.concurrent.atomic.AtomicLong;
 public class Room {
 
     public static final int TABLE_SIZE = 4;
+    public static final int MAX_AI = 2;
 
     private final String roomId;
     private final String screenKey;
     private final long createdAt = System.currentTimeMillis();
     private final List<Seat> seats = new CopyOnWriteArrayList<>();
+    // 建房时一次抽齐，切换人数和补位时沿用。开桌前不占真人座位。
+    private final List<String> aiNicknames = new ArrayList<>(MAX_AI);
     @Getter(lombok.AccessLevel.NONE)
     private final AtomicLong seq = new AtomicLong();
 

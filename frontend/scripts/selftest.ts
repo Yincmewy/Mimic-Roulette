@@ -29,7 +29,7 @@ const store: Record<string, string> = {}
 import { createRoom, joinRoom, randomNickname } from '../src/api'
 import { MockTransport, RawWSTransport } from '../src/net'
 import type { Handlers } from '../src/net'
-import type { Snapshot } from '../src/types'
+import type { AuditChoice, Snapshot } from '../src/types'
 
 interface Stats {
   events: Record<string, number>
@@ -46,7 +46,7 @@ function makeStats(): Stats {
   return { events: {}, errors: [], snapshots: 0, actions: 0, rounds: 0, gameOver: 0, audits: 0, exceptions: [] }
 }
 
-function attach(t: MockTransport, stats: Stats): { snapshot: () => Snapshot | null } {
+function attach(t: MockTransport, stats: Stats, vote?: AuditChoice): { snapshot: () => Snapshot | null } {
   let last: Snapshot | null = null
   const h: Handlers = {
     onSnapshot: (s) => {
@@ -65,7 +65,12 @@ function attach(t: MockTransport, stats: Stats): { snapshot: () => Snapshot | nu
     },
     onAccuseStarted: () => {},
     onAccuseResult: () => {},
-    onAuditStarted: () => {},
+    onAuditStarted: ({ auditId }) => {
+      // 加速时钟下，整个投票窗口只有 6ms，直接在开窗事件投票。
+      if (vote && last?.seats.some((seat) => seat.seatId === last?.you?.seatId && seat.alive)) {
+        t.send({ event: 'audit_vote', payload: { auditId, choice: vote } })
+      }
+    },
     onAuditResult: () => {
       stats.audits++
     },
@@ -134,9 +139,17 @@ async function testScreenFullGame() {
   console.log(`  handler 异常: ${stats.exceptions.length ? stats.exceptions.join('; ') : '无'}`)
   console.log(`  错误事件: ${stats.errors.length ? stats.errors.join('; ') : '无'}`)
   const s = snapshot()
-  const auditOk = (s?.auditHistory.length ?? 0) === Math.min(stats.audits, 2)
-  const votesOk = (s?.auditHistory ?? []).every((a) => a.votes.length === 4 && a.checkedSeats.length === 2 && a.aiCount >= 0 && a.aiCount <= 2)
-  console.log(`  对账历史: ${s?.auditHistory.length ?? 0} 条，形状校验 ${auditOk && votesOk ? '✓' : '✗'}`)
+  const history = s?.auditHistory ?? []
+  const camps = s?.godView?.camps ?? {}
+  const auditOk = history.length === 2 && stats.audits === 2 &&
+    history[1].checkedSeats.filter((id) => history[0].checkedSeats.includes(id)).length === 1
+  const votesOk = history.every((a) => {
+    const [first, second] = a.checkedSeats
+    return a.votes.length === 4 && a.votes.every((v) => ['TRUST', 'DOUBT', 'ABSTAIN', 'OUT'].includes(v)) &&
+      a.checkedSeats.length === 2 &&
+      a.aiCount === 1 && camps[first] !== camps[second]
+  })
+  console.log(`  对账历史: ${history.length} 条，投票、异阵营与交叉校验 ${auditOk && votesOk ? '✓' : '✗'}`)
   return finished && stats.exceptions.length === 0 && stats.errors.length === 0 && auditOk && votesOk
 }
 
@@ -151,14 +164,13 @@ async function testPlayerFullGame() {
   if (!joined.ok) return console.log('  ✗ 入座失败', joined.error.message)
 
   const t = new MockTransport()
-  const { snapshot } = attach(t, stats)
+  const { snapshot } = attach(t, stats, 'DOUBT')
   t.connect(room.data.roomId, joined.data.playerToken)
   ;(t as any).startGame() // 测试环境直接拉起开局
 
   let peekDone = false
   let chatOk = false
   let accuseOk = false
-  let votedOk = false
   let knowledgeDecayed = true
   let sawKnowledge = false
   const mySeat = joined.data.seatId
@@ -177,7 +189,7 @@ async function testPlayerFullGame() {
         if ((snapshot()?.you?.knowledge.length ?? 0) > 0) sawKnowledge = true
         peekDone = true
       }
-      if (!accuseOk && (me?.accuseLeft ?? 0) > 0) {
+      if (!accuseOk && s.auditHistory.length > 0 && (me?.accuseLeft ?? 0) > 0) {
         const target = s.seats.find((x) => x.alive && x.seatId !== mySeat)
         if (target) {
           t.send({ event: 'accuse_ai', payload: { targetSeat: target.seatId } })
@@ -190,9 +202,6 @@ async function testPlayerFullGame() {
         t.send({ event: 'player_action', payload: { action: 'DRINK_SELF' } })
         if (sawKnowledge && peekDone && (snapshot()?.you?.knowledge.length ?? 0) !== 0) knowledgeDecayed = false
       }
-    } else if (s.state === 'AUDIT_VOTE' && s.you && s.you.auditChoice == null && s.audit) {
-      t.send({ event: 'audit_vote', payload: { auditId: s.audit.auditId, choice: 'DOUBT' } })
-      votedOk = true
     }
   }, 25)
 
@@ -201,13 +210,14 @@ async function testPlayerFullGame() {
   await waitFor(() => snapshot()?.state === 'GAME_OVER', 3000, 'GAME_OVER 快照')
 
   console.log(`  结束: ${finished ? '✓' : '✗'}  道具 peek: ${peekDone ? '✓' : '✗'}  短句聊天: ${chatOk ? '✓' : '✗'}  拍桌: ${accuseOk ? '✓' : '✗'}`)
+  const votedOk = snapshot()?.auditHistory[0]?.votes[mySeat] === 'DOUBT'
   console.log(`  对账投票: ${votedOk ? '✓' : '✗'}  情报过期移除: ${sawKnowledge && knowledgeDecayed ? '✓' : '✗'}`)
   console.log(`  回合结算: ${stats.actions} 次，轮数: ${stats.rounds} 轮，对账: ${stats.audits} 次`)
   console.log(`  handler 异常: ${stats.exceptions.length ? stats.exceptions.join('; ') : '无'}`)
   console.log(`  错误事件: ${stats.errors.length ? stats.errors.join('; ') : '无'}`)
   const s = snapshot()
   if (s?.you) console.log(`  玩家视角: you.items 有值 ✓，godView 泄漏: ${s.godView ? '✗ 泄漏！！' : '✓ 无'}`)
-  return finished && stats.exceptions.length === 0 && !(s?.godView)
+  return finished && votedOk && stats.exceptions.length === 0 && !(s?.godView)
 }
 
 async function testRejections() {
@@ -283,7 +293,8 @@ async function testCrossTab() {
   const sv = snapS()
   const pViewOk = !!pv?.you && !pv?.godView
   const sViewOk = !!sv?.godView
-  const campsOk = sv?.godView?.camps['0'] === 'human' && Object.values(sv?.godView?.camps ?? {}).includes('ai')
+  const campsOk = sv?.godView?.camps[joined.data.seatId] === 'human' &&
+    Object.values(sv?.godView?.camps ?? {}).filter((camp) => camp === 'ai').length === 2
 
   console.log(`  玩家端状态同步: ${synced ? '✓' : '✗'}（${snapP()?.state}）`)
   console.log(`  玩家短句→大屏: ${chatSynced ? '✓' : '✗'}`)

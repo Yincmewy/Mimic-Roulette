@@ -1,5 +1,16 @@
 import { Howl, Howler } from 'howler'
 import { A } from './assets'
+import { clips, voices } from 'virtual:tavern-sounds'
+
+async function loadSound(url: string): Promise<string> {
+  const response = await fetch(url, { signal: AbortSignal.timeout(20000) })
+  if (!response.ok) throw new Error('Sound unavailable')
+  const value = await response.json()
+  if (typeof value !== 'string' || !/^data:audio\/(wav|mpeg);base64,/.test(value)) {
+    throw new Error('Invalid sound data')
+  }
+  return value
+}
 
 // ── BGM：素材包《雪国酒馆》循环 ───────────────────────────────────────────
 let bgm: HTMLAudioElement | undefined
@@ -22,10 +33,25 @@ function updateState(unlocked: boolean, muted = state.muted) {
 
 function musicElement() {
   if (!bgm) {
-    bgm = new Audio(A.bgm)
-    bgm.loop = true
-    bgm.volume = 0.35
-    bgm.muted = state.muted
+    // 先在手势内用静音样本解锁，真正的音乐异步加载到同一个元素。
+    const music = new Audio(silence)
+    bgm = music
+    music.volume = 0.35
+    music.muted = state.muted
+    void loadSound(clips[A.bgm]).then(source => {
+      if (bgm !== music) return
+      music.src = source
+      music.loop = true
+      // 缓存命中时，切换音源可能取消静音样本的播放 Promise。
+      return music.play().then(() => {
+        if (bgm === music) updateState(true)
+      })
+    }).catch(() => {
+      if (bgm === music) {
+        bgm = undefined
+        updateState(false)
+      }
+    })
   }
   return bgm
 }
@@ -36,7 +62,7 @@ function voiceElement() {
   return voice
 }
 
-// One silent PCM sample primes the very element used by the preset queue.
+// 点击时先用一帧静音解锁背景音乐和语音元素。
 const silence = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA'
 
 export function unlockAudio() {
@@ -47,7 +73,6 @@ export function unlockAudio() {
   const ctx = Howler.ctx
   const resumed = ctx && ctx.state !== 'running' ? ctx.resume() : Promise.resolve()
   if (!speech.src) speech.src = silence
-  // Issue both play calls during the click, before awaiting network/buffer readiness.
   void Promise.all([resumed, music.play(), speech.play()]).then(() => {
     if (bgm === music) updateState(true)
   }).catch(() => { /* A blocked autoplay attempt can be retried on the next gesture. */ })
@@ -76,25 +101,13 @@ export function stopBgm() {
 
 type PresetCategory = 'round_started' | 'item_double' | 'poison_hit' | 'accuse_started'
   | 'accuse_success' | 'accuse_fail' | 'ai_meltdown'
-type Presets = Partial<Record<PresetCategory, { url: string }[]>>
-
-const aiBase = import.meta.env.DEV ? '' : (import.meta.env.VITE_AI_BRAIN_URL ?? '').replace(/\/+$/, '')
-let presets: Promise<Presets> | undefined
 let voiceQueue = Promise.resolve()
 let voiceSession = 0
 let finishVoice: (() => void) | undefined
 
-async function loadPresets(): Promise<Presets> {
-  const response = await fetch(`${aiBase}/tts/presets`, { signal: AbortSignal.timeout(5000) })
-  if (!response.ok) throw new Error('Preset manifest unavailable')
-  const manifest = await response.json()
-  if (!manifest?.presets) throw new Error('Invalid preset manifest')
-  return manifest.presets
-}
-
-async function playVoice(url: string) {
+async function playVoice(source: string) {
   const speech = voiceElement()
-  speech.src = aiBase + url
+  speech.src = source
   try {
     await new Promise<void>((resolve) => {
       const timer = window.setTimeout(resolve, 12000)
@@ -124,13 +137,11 @@ export function playPresetCategory(category: PresetCategory) {
   const session = voiceSession
   voiceQueue = voiceQueue.then(async () => {
     if (session !== voiceSession) return
-    presets ??= loadPresets().catch(error => {
-      presets = undefined // 服务恢复后，下一次播报重新取清单
-      throw error
-    })
-    const clips = (await presets)[category]
-    if (session === voiceSession && clips?.length) await playVoice(clips[Math.floor(Math.random() * clips.length)].url)
-  }).catch(() => { /* Optional voice channel may be offline. */ })
+    const options = voices[category]
+    if (!options?.length || state.muted) return
+    const source = await loadSound(options[Math.floor(Math.random() * options.length)])
+    if (session === voiceSession && !state.muted) await playVoice(source)
+  }).catch(() => { /* 单条语音失败不影响后续播报。 */ })
   return voiceQueue
 }
 
@@ -142,23 +153,23 @@ export function playAccuseSuccessCombo() {
 // ── SFX：优先播放素材包 wav，加载失败自动回退 WebAudio 合成 ─────────────────
 type SfxName = keyof typeof A.sfx
 
-const fileCache: Partial<Record<SfxName, Howl>> = {}
-const fileOk: Partial<Record<SfxName, boolean>> = {}
+const fileCache = new Map<SfxName, Promise<Howl>>()
 
-function file(name: SfxName): Howl | null {
-  if (fileOk[name] === false) return null
-  let h = fileCache[name]
-  if (!h) {
-    h = new Howl({
-      src: [A.sfx[name]],
-      volume: 0.7,
-      onloaderror: () => {
-        fileOk[name] = false
-      },
-    })
-    fileCache[name] = h
+function file(name: SfxName) {
+  let pending = fileCache.get(name)
+  if (!pending) {
+    pending = loadSound(clips[A.sfx[name]]).then(source => new Promise<Howl>((resolve, reject) => {
+      const sound = new Howl({
+        src: [source],
+        format: ['wav'],
+        volume: 0.7,
+        onload: () => resolve(sound),
+        onloaderror: () => reject(new Error('Sound decoding failed')),
+      })
+    }))
+    fileCache.set(name, pending)
   }
-  return h
+  return pending
 }
 
 // ── WebAudio 合成兜底 ──────────────────────────────────────────────────────
@@ -208,9 +219,16 @@ function noise(dur: number, vol = 0.25, lowpass = 12000, when = 0) {
 }
 
 function play(name: SfxName, synth: () => void) {
-  const h = file(name)
-  if (h) h.play()
-  else synth()
+  if (state.muted) return
+  const session = voiceSession
+  const started = performance.now()
+  void file(name).then(sound => {
+    // 网络迟到的提示音不能串到下一次行动或另一个房间。
+    if (session === voiceSession && !state.muted && performance.now() - started < 1500) sound.play()
+  }).catch(() => {
+    fileCache.delete(name)
+    if (session === voiceSession && !state.muted) synth()
+  })
 }
 
 export const sfx = {

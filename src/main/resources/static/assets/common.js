@@ -241,7 +241,9 @@
   }
 
   function auditResult(result) {
-    return `第 ${result.auditId} 次对账 · ${result.checkedSeats.map(s => (s + 1) + '号').join('、')}中有 ${result.aiCount} 个 AI`;
+    const seats = result.checkedSeats.map(s => (s + 1) + '号').join('和');
+    const clue = result.aiCount === 1 ? '恰有一人是 AI' : `有 ${result.aiCount} 个 AI`;
+    return `第 ${result.auditId} 次对账 · ${seats}中，${clue}`;
   }
 
   function auditHistory(entries) {

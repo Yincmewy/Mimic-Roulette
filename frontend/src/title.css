@@ -1,0 +1,131 @@
+/* 主画面以 16:9 的酒馆原画为舞台，吧台人物与菜单分别对齐左右两侧。 */
+.title-scene {
+  position: relative;
+  height: 100%;
+  overflow: hidden;
+  isolation: isolate;
+  background: url("/assets/bg/tavern.png") center / cover no-repeat;
+  image-rendering: pixelated;
+}
+.title-scene::before, .title-scene::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+}
+.title-scene::before {
+  background: radial-gradient(ellipse 42% 68% at 29% 50%, #1d071fba, #17071960 68%, transparent),
+    linear-gradient(0deg, #190d2099, transparent 35%);
+}
+.title-scene::after {
+  background: linear-gradient(0deg, #130716c9, transparent 18%);
+  z-index: -1;
+}
+.bar { position: absolute; inset: 0 4% 0 auto; width: 46%; }
+.bar-host {
+  position: absolute; height: min(97%, 73vw); width: auto; max-width: none;
+  left: 50%; bottom: -1%; transform: translateX(-50%);
+  filter: drop-shadow(-10px 10px 1px #21051b7a);
+  z-index: -2;
+  animation: arrive .32s steps(6);
+}
+@keyframes arrive { from { opacity: .3; translate: 12px; } }
+.house-drink {
+  display: flex; align-items: center; justify-content: center;
+  position: absolute; bottom: max(5%, env(safe-area-inset-bottom)); left: 50%;
+  transform: translateX(-50%);
+  background: linear-gradient(90deg, transparent, #200d21e6 14% 86%, transparent);
+  color: #ffe4b7; font-weight: bold; font-size: clamp(14px, 1.2vw, 20px);
+  letter-spacing: .1em; white-space: nowrap;
+  text-shadow: 0 2px var(--frame);
+}
+.house-drink span { min-width: 10em; text-align: center; }
+.house-drink button {
+  display: grid; place-items: center; width: 46px; height: 46px;
+  color: var(--gold); filter: drop-shadow(2px 2px var(--frame));
+}
+.house-drink button:first-child svg { transform: scaleX(-1); }
+.house-drink button:hover { color: white; }
+.home-tools {
+  position: absolute; top: max(var(--pad), env(safe-area-inset-top));
+  right: max(var(--pad), env(safe-area-inset-right));
+}
+.title-menu {
+  position: absolute; left: 29%; top: 48%; transform: translate(-50%, -50%);
+  width: min(48vw, 84vh, 850px);
+  display: grid; justify-items: center;
+  gap: clamp(25px, 7vh, 110px);
+}
+.tavern-logo { width: 100%; text-align: center; filter: drop-shadow(0 6px #16061785); }
+.tavern-logo svg { width: 100%; }
+.subtitle {
+  white-space: nowrap;
+  display: flex; align-items: center; justify-content: center;
+  gap: .6em;
+  color: #ffd392; font-size: clamp(18px, min(2.05vw, 3.5vh), 36px);
+  line-height: 1.3; font-weight: 900; letter-spacing: .48em;
+  text-shadow: 0 3px #791733, 2px 0 #481024, -2px 0 #481024;
+}
+.subtitle::before, .subtitle::after {
+  content: ""; width: 4.1em; height: .62em;
+  background: #ffac75;
+  clip-path: polygon(0 40%,75% 40%,75% 22%,81% 22%,81% 0,90% 0,90% 22%,96% 22%,96% 40%,100% 40%,100% 60%,96% 60%,96% 78%,90% 78%,90% 100%,81% 100%,81% 78%,75% 78%,75% 60%,0 60%);
+}
+.subtitle::before { margin-right: .48em; }
+.subtitle::after { transform: scaleX(-1); }
+.title-menu nav { display: grid; gap: clamp(12px, 2vh, 24px); width: 57%; filter: drop-shadow(0 5px #150816); }
+.menu-option {
+  --edge: #bb7381; --top: #68354c; --face: #472038; --bottom: #30132d;
+  position: relative; isolation: isolate;
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 0 10%;
+  height: clamp(54px, 8vh, 88px);
+  background: var(--frame); clip-path: var(--cut);
+  color: #ffe6c1; font-size: clamp(19px, min(1.7vw, 3vh), 32px); letter-spacing: .24em;
+  font-weight: 900; text-shadow: 0 .12em var(--bottom);
+}
+.menu-option::before, .menu-option::after {
+  content: ""; position: absolute; inset: 3px;
+  background: var(--edge); clip-path: var(--cut); z-index: -1;
+}
+.menu-option::after {
+  inset: 6px; background: var(--face);
+  box-shadow: inset 0 4px var(--top), inset 0 -5px var(--bottom);
+}
+.menu-option.primary { --edge: #ffba82; --top: #f8747c; --face: #bd3b58; --bottom: #842042; color: #fff4d0; }
+.menu-option span { padding-bottom: 3px; }
+.menu-option svg { color: #ffce92; filter: drop-shadow(0 2px var(--bottom)); }
+.menu-option svg:last-child { color: var(--edge); }
+.menu-option:is(:hover, :focus-visible) {
+  --edge: #ffe09b; filter: brightness(1.22); outline: none;
+}
+.menu-option:is(:hover, :focus-visible) svg:last-child {
+  color: var(--text); transform: scale(1.35);
+}
+.menu-option:focus-visible::after { outline: 3px solid var(--gold); outline-offset: -3px; }
+
+/* 竖屏将立绘放在字标和菜单之间，保留脸部、持杯动作和切换入口。 */
+@media (max-aspect-ratio: 1/1) {
+  .title-scene::before { background: linear-gradient(#22081b77, transparent 45%, #180e2055); }
+  .bar { width: 100%; right: 0; }
+  .bar-host { height: min(75%, 125vw); top: 20%; bottom: auto; }
+  .home-tools { top: max(10px, env(safe-area-inset-top)); right: 10px; }
+  .home-tools .game-tools { gap: 4px; flex-direction: column; }
+  .title-menu { inset: max(1%, env(safe-area-inset-top)) 0 max(8%, 58px + env(safe-area-inset-bottom)); transform: none; width: auto; align-content: space-between; }
+  .title-menu { pointer-events: none; }
+  .title-menu nav { pointer-events: auto; width: min(73vw, 360px); gap: 9px; }
+  .menu-option { height: clamp(48px, 6.7vh, 72px); }
+  .tavern-logo { width: min(76vw, 47vh); }
+  .subtitle { font-size: min(4.5vw, 2.45vh); }
+  .house-drink { bottom: max(1%, env(safe-area-inset-bottom)); }
+}
+@media (max-width: 410px) and (orientation: portrait) {
+  .tavern-logo { width: min(calc(100vw - 112px), 45vh); margin-top: 1vh; }
+  .home-tools { right: max(8px, env(safe-area-inset-right)); }
+}
+@media (max-height: 550px) and (min-aspect-ratio: 1/1) {
+  .title-menu { gap: 4vh; width: min(49vw, 78vh); }
+  .title-menu nav { width: 72%; gap: 6px; }
+  .menu-option { height: clamp(40px, 12.5vh, 58px); font-size: 16px; }
+  .menu-option svg { width: 18px; }
+  .menu-option::before { inset: 2px; }
+  .menu-option::after { inset: 4px; }
+  .subtitle { font-size: 14px; }
+}

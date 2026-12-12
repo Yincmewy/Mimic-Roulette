@@ -9,34 +9,35 @@ pnpm install
 # 2. 开发模式（默认 Mock 模式，无需后端即可完整演示）
 pnpm dev
 # → 浏览器打开 http://localhost:5173
-# → 手机同 WiFi 访问 http://<电脑局域网IP>:5173
+# 多设备扫码联机请看第三节
 
 # 3. 生产构建
 pnpm build        # 产物在 dist/
 pnpm preview      # 本地预览产物
 ```
 
-## 二、演示流程（Mock 模式，无后端）
+## 二、从主菜单开始
 
-1. **大屏**：打开网页 → 点「🖥️ 大屏/房主」→ 选 AI 数量（默认 2 = 2真人+2AI 开启酒保对账）→ 开一间酒馆 → 记下房间号 → 「🎲 开桌」
-2. **玩家**：手机（或另开标签页）→ 点「📱 玩家入座」→ 输入房间号 → 摇签取化名（同房唯一）→ 入座
+1. **大屏**选择「创建房间」，选好人数后点「生成入座码」。联机时至少两名真人入座才可开桌。只想预览流程时，在默认的 Mock 模式中点「演示开桌」即可观看自动对局。
+2. **玩家**用手机扫码，或选择「加入房间」，输入四位房间号并点「抽取化名」。可以点「换一个」重新抽签，点「确认入座」进入大厅。
 3. 对局开始：25s 回合制，道具（窥视/调包/加倍/手铐）、敬酒/自饮、**预设短句聊天**（可点名）、拍桌指认
-4. **酒保对账**：每喝掉 2 杯全场暗票（信/疑，10 秒）→ 酒保公布"某两席中有几个 AI"，整局最多 2 次，记录可回看
-5. 大屏视角：酒杯红绿透视、AI 红标、AI 内心 OS、对账全场视角；玩家端全部匿名，防作弊
-6. 结算：胜负 + 全员阵营揭面 + AI 撒谎高光（公开嘴炮 vs 内心 OS 反差）
+4. **酒保对账**　每喝掉 2 杯全场暗票（信/疑，10 秒）。酒保点出的两席中恰有一位 AI，复查会和首查重合一席。整局最多 2 次，记录可回看
+5. 大屏可见杯底、阵营和拟态客心声。玩家在揭面前只见匿名头像，选「敬酒」或「拍桌指认」后点目标座位，选「调包」后点后面的酒杯。
+6. 结算时全员揭面，复盘可对照拟态客的发言、真实想法和杯底。
 
-多标签页/多设备之间通过 BroadcastChannel + localStorage 租约自动同步（大屏为权威主机）。
+主菜单支持上下键选择、回车确认，Esc 关闭弹窗或取消选目标。左、右切换按钮可以更换主菜单酒保。
 
-## 三、切换到真实后端（B 的 Spring Boot）
+## 三、联机运行
 
-1. 后端按《接口协议.md》v1.0 启动后，改一行：
+Windows 下在仓库根目录执行以下命令，电脑用终端打印的局域网地址打开大屏，手机与电脑连接同一网络。
 
-```ts
-// src/store.ts 顶部
-const USE_MOCK = false
+```powershell
+.\run-local.ps1 -WithFrontend -Lan
 ```
 
-2. WebSocket 地址如非 `ws://localhost:8080/ws`，改 `store.ts` 中 `new RawWSTransport(...)` 的 URL。
+需要 Python 智能体时加上 `-WithAiBrain`，依赖安装见[项目说明](../README.md)。单独启动 Vite 时设置环境变量 `VITE_USE_MOCK=false` 连接 Java，开发环境默认用 8080 端口。Mock 的房间注册表只在当前页面内有效，跨设备扫码需要真实后端。
+
+背景音乐、道具音效和预置播报按需加载。Vite 从 `public/assets/audio` 及仓库的 `ai_brain/static/audio/presets` 生成带内容哈希的 JSON 文件，浏览器在内存中播放。部署时一起发布 `dist/sounds`，更换录音后重启开发服务器或重新构建前端。预置播报无需启动 Python。
 
 ## 四、目录结构
 
@@ -55,11 +56,12 @@ mimic-tavern/
 │   ├── net.ts              # RawWSTransport（真后端：token/reqId/seq/ping/关闭码/退避重连）
 │   │                       # MockTransport（协议全状态机：含 AUDIT_VOTE 酒保对账 + 跨标签租约同步）
 │   ├── store.ts            # Zustand 全局状态（clockOffset 校准、视角隔离、FX 触发）
-│   ├── audio.ts            # Howler BGM + wav 音效（失败自动回退 WebAudio 合成）
+│   ├── audio.ts            # 背景音乐、串行播报和 Howler 音效
 │   ├── assets.ts           # 素材清单（座位→角色映射）
 │   ├── pages/              # Join/Lobby/Table/Screen/Result 五个页面（hash 路由 + /join/8848 路径归一）
 │   └── components/         # SeatCard/DrinkRoulette/ChatPanel(短句)/AuditPanel(对账)/TurnTimer/FxLayer/Bartender
 ├── scripts/
+│   ├── soundbank.ts        # 开发与构建共用的声音资源索引
 │   ├── selftest.ts         # 协议自测：4 项（全自动局/玩家完整局/非法拦截/跨标签同步）
 │   └── build-test.mjs      # 打包自测 → .tmp/selftest.cjs
 └── dist/                   # 最新生产构建产物

@@ -151,10 +151,39 @@ class GameRulesTests {
         assertThat(room.getAuditHistory()).hasSize(1);
         var result = room.getAuditHistory().get(0);
         assertThat(result.votes()).containsExactly("TRUST", "TRUST", "TRUST", "TRUST");
-        assertThat(result.aiCount()).isEqualTo((int) result.checkedSeats().stream().filter(i -> seat(i).getCamp() == Camp.AI).count());
+        assertThat(result.aiCount()).isOne();
+        assertThat(result.checkedSeats()).extracting(id -> seat(id).getCamp())
+                .containsExactlyInAnyOrder(Camp.HUMAN, Camp.AI);
         assertThat(room.getState()).isEqualTo(lastCup ? GameState.ROUND_INTRO : GameState.PLAYER_TURN);
         assertThat(nextDeadline).isEqualTo(now.plusSeconds(lastCup ? 3 : 25));
         assertThat(snapshots.forPlayer(room, seat(1).getToken()).you().auditChoice()).isNull();
+    }
+
+    @Test
+    void onlyAiSeatsVotingStillGivesAMixedClueAndARevealPreventsPublicSolution() {
+        toast(0, 1);
+        advance();
+        toast(1, 2);
+        advance();
+        var vote = new Audit.Vote(1, Audit.Choice.TRUST);
+        game.auditVote(room, player(2), vote).run();
+        game.auditVote(room, player(3), vote).run();
+        advance();
+        var result = lastEvent(ServerEvent.AUDIT_RESULT, Audit.Result.class);
+        assertThat(result.votes()).containsExactly("ABSTAIN", "ABSTAIN", "TRUST", "TRUST");
+        assertThat(result.checkedSeats()).extracting(id -> seat(id).getCamp())
+                .containsExactlyInAnyOrder(Camp.HUMAN, Camp.AI);
+        assertThat(result.aiCount()).isOne();
+
+        accuse(0, 3).run();
+        advance();
+        assertThat(seat(3).getRevealed()).isEqualTo(Camp.AI);
+        toast(2, 0);
+        advance();
+        toast(0, 1);
+        advance();
+        assertThat(room.getState()).isEqualTo(GameState.PLAYER_TURN);
+        assertThat(room.getAuditHistory()).containsExactly(result);
     }
 
     @Test

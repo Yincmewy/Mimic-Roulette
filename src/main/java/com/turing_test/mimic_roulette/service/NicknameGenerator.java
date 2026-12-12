@@ -75,6 +75,7 @@ public class NicknameGenerator {
     }
 
     private static boolean isTaken(Room room, String name) {
-        return room.getSeats().stream().anyMatch(seat -> seat.getNickname().equals(name));
+        return room.getAiNicknames().contains(name)
+                || room.getSeats().stream().anyMatch(seat -> seat.getNickname().equals(name));
     }
 }

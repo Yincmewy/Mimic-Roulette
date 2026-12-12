@@ -40,7 +40,9 @@ public class SnapshotAssembler {
                 room.getRound(),
                 room.getCurrentTurnSeat(),
                 drinks(room),
-                room.getState() == GameState.LOBBY ? new RoomSnapshot.Lobby(room.humanJoined(), room.humanSlots()) : null,
+                room.getState() == GameState.LOBBY ? new RoomSnapshot.Lobby(
+                        room.humanJoined(), room.humanSlots(),
+                        godView == null ? null : room.getAiNicknames().stream().limit(room.getAiCount()).toList()) : null,
                 seats,
                 List.copyOf(room.getRecentChats()),
                 room.getAiCount() == 2 && room.getState() != GameState.LOBBY,

@@ -35,8 +35,8 @@ export default function TurnTimer() {
   const color = state === 'AUDIT_VOTE' ? 'var(--violet)' : left <= 5 ? 'var(--accent)' : 'var(--gold)'
 
   return (
-    <div className="flex items-center gap-2">
-      <svg width="46" height="46" viewBox="0 0 52 52" className="-rotate-90">
+    <div className="countdown">
+      <svg width="46" height="46" viewBox="0 0 52 52">
         <circle cx="26" cy="26" r={r} fill="none" stroke="rgba(255,255,255,0.1)" strokeWidth="4" />
         <circle
           cx="26"
@@ -51,7 +51,7 @@ export default function TurnTimer() {
           style={{ transition: 'stroke-dashoffset 0.25s linear' }}
         />
       </svg>
-      <div className="text-xl font-bold tabular-nums" style={{ color }}>
+      <div className="tabular-nums" style={{ color }}>
         {left}
       </div>
     </div>

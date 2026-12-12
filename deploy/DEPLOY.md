@@ -51,7 +51,7 @@ sudo nginx -t && sudo systemctl reload nginx
 ## 入口、心跳与停服
 
 - 大屏用 `$ORIGIN/#/join` 开房。React 大厅按 `location.origin + '/join/' + roomId` 生成二维码与复制链接。Java 的 `RoomController.createRoom` 则按 `MIMIC_JOINBASEURL` 加房号返回 `joinUrl`。Java 自带的 `screen.html` 用输入框保存的 `joinBase` 或当前源生成 `/play.html?room=...`，公网模板入口使用 React。
-- `VITE_USE_MOCK=false` 连接真实服务。生产省略 `VITE_WS_PORT` 会沿用浏览器端口，开发默认 8080。HTTPS 页面使用 `wss`，HTTP 使用 `ws`。`VITE_AI_BRAIN_URL` 留空使清单和 WAV 通过同域路径获取。
+- `VITE_USE_MOCK=false` 连接真实服务。生产省略 `VITE_WS_PORT` 会沿用浏览器端口，开发默认 8080。HTTPS 页面使用 `wss`，HTTP 使用 `ws`。`VITE_AI_BRAIN_URL` 用于开发时的语音接口代理。预置播报在构建时从仓库内的 `ai_brain/static/audio/presets` 读取，随 `frontend/dist/sounds` 发布。替换录音后重新构建前端。
 - Nginx 的 `/ws` 双向代理超时均为 3600 秒。前端每 10 秒发心跳，Java 持续 40 秒未收到消息才回收连接。页面恢复可见时同步快照。主持人暂停操作时应让浏览器保持运行。
 - 启动器按顺序检查 Python 预置清单、Java 首页，再复查 Python。日志与 PID 在 `deploy/.pids/`。停服执行 `bash deploy/stop_prod.sh`，用启动时的系统账号操作。房间开局前全员离线 30 分钟后释放，终局复盘保留 10 分钟。
 

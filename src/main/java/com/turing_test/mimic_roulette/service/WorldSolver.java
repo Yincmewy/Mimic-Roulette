@@ -4,7 +4,6 @@ import com.turing_test.mimic_roulette.protocol.enums.Camp;
 import com.turing_test.mimic_roulette.protocol.ws.Audit;
 
 import java.util.*;
-import java.util.concurrent.ThreadLocalRandom;
 
 /** 每个四位掩码是一种完整身份分配。输入仅含公开事实。 */
 public final class WorldSolver {
@@ -44,31 +43,17 @@ public final class WorldSolver {
         return worlds.size() == 1 || worlds.size() == 2 && (worlds.get(0) ^ worlds.get(1)) == 15;
     }
 
-    public List<Integer> selectPair(List<String> votes) {
-        int trust = Collections.frequency(votes, "TRUST");
-        int doubt = Collections.frequency(votes, "DOUBT");
-        var best = new ArrayList<List<Integer>>();
-        int bestScore = Integer.MAX_VALUE;
+    /** 只考虑“一人一 AI”这种线索。它必须增加信息，同时为全桌保留至少两种解释。 */
+    List<List<Integer>> auditPairs() {
+        var pairs = new ArrayList<List<Integer>>();
         for (int a = 0; a < 4; a++) {
             for (int b = a + 1; b < 4; b++) {
                 var pair = List.of(a, b);
-                int[] buckets = new int[3];
-                for (int w : worlds) buckets[count(w, pair)]++;
-                int worst = Math.max(buckets[0], Math.max(buckets[1], buckets[2]));
-                if (worst == worlds.size()) continue;
-                String vote = votes.get(a);
-                boolean majority = vote.equals(votes.get(b)) && (vote.equals("TRUST") && trust >= doubt
-                        || vote.equals("DOUBT") && doubt >= trust);
-                int score = majority ? worst : worlds.size() + worst;
-                if (score < bestScore) {
-                    bestScore = score;
-                    best.clear();
-                }
-                if (score == bestScore) best.add(pair);
+                long remaining = worlds.stream().filter(w -> count(w, pair) == 1).count();
+                if (remaining >= 2 && remaining < worlds.size()) pairs.add(pair);
             }
         }
-        if (best.isEmpty()) throw new IllegalStateException("没有能增加信息的座位组合");
-        return best.get(ThreadLocalRandom.current().nextInt(best.size()));
+        return pairs;
     }
 
     private static boolean ai(int world, int seat) {

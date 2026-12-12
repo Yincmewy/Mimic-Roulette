@@ -54,7 +54,7 @@ public class GameService {
     public Runnable hostStart(Room room, ClientIdentity who, HostStartPayload payload) {
         requireState(room, GameState.LOBBY);
         int needed = Room.TABLE_SIZE - room.humanJoined();
-        if (needed < 1 || needed > 2 || (needed != room.getAiCount() && !payload.fillWithAi())) {
+        if (needed < 1 || needed > Room.MAX_AI || (needed != room.getAiCount() && !payload.fillWithAi())) {
             throw new BizException(ErrorCode.INVALID_CONFIG);
         }
         return () -> {

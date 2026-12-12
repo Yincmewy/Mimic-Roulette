@@ -36,7 +36,8 @@ public record RoomSnapshot(
         GodView godView
 ) {
 
-    public record Lobby(int humanJoined, int humanSlots) {
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Lobby(int humanJoined, int humanSlots, List<String> aiNicknames) {
     }
 
     public record Drinks(int total, int remaining, int safeLeft, int poisonLeft, boolean currentDoubled) {

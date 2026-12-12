@@ -82,6 +82,7 @@ export interface JoinData {
 export interface LobbyInfo {
   humanJoined: number
   humanSlots: number
+  aiNicknames?: string[] // 只有大屏能看到预留化名
 }
 
 export interface DrinksSummary {

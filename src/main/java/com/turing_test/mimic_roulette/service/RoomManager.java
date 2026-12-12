@@ -49,6 +49,9 @@ public class RoomManager {
             String id = String.format(java.util.Locale.ROOT, "%04d", (first + offset) % ROOM_IDS);
             if (rooms.containsKey(id)) continue;
             Room room = new Room(id, Tokens.screenKey(), aiCount);
+            for (int i = 0; i < Room.MAX_AI; i++) {
+                room.getAiNicknames().add(names.draw(room));
+            }
             synchronized (room) {
                 if (rooms.putIfAbsent(id, room) != null) continue;
                 expireEmptyLobby(room);

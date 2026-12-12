@@ -55,6 +55,7 @@ public class AgentManager {
     private final ModelGateway models;
     private final AiBrainClient brain;
     private static final List<String> PERSONAS = List.of("college_bro", "gambler", "fake_newbie");
+    private static final double AUDIT_ABSTAIN_CHANCE = 0.10;
     private final RoomBroadcaster broadcaster;
 
     // EventRouter -> GameService -> AgentManager -> EventRouter 存在循环依赖，此处延迟注入
@@ -74,7 +75,8 @@ public class AgentManager {
 
     /** 创建一个 AI 拟态客并入座 */
     public Seat spawn(Room room) {
-        String nickname = names.draw(room);
+        int index = room.getSeats().size() - room.humanJoined();
+        String nickname = index < room.getAiNicknames().size() ? room.getAiNicknames().get(index) : names.draw(room);
         Seat seat = new Seat(room.getSeats().size(), Tokens.playerToken(), nickname, Camp.AI);
         seat.setConnected(true);
         room.getSeats().add(seat);
@@ -266,12 +268,16 @@ public class AgentManager {
     }
 
     void scheduleVote(AgentClient agent, Audit.Started audit) {
+        // 允许 AI 和真人一样等到截止，避免弃权记录直接证明某席是真人。
+        if (ThreadLocalRandom.current().nextDouble() < AUDIT_ABSTAIN_CHANCE) return;
         var room = rooms.getRoom(agent.identity().roomId());
         int actor = audit.topic().actorSeat();
         var belief = agent.belief();
         String fallback = belief.confirmedHuman().contains(actor) ? "DOUBT" : belief.confirmedAi().contains(actor)
                 || ThreadLocalRandom.current().nextBoolean() ? "TRUST" : "DOUBT";
-        var decision = models.decide(agent.decisionState(), "选择暗票，隐藏身份并影响抽查组合。", Map.of("TRUST","信任行动者","DOUBT","怀疑行动者"), fallback);
+        var decision = models.decide(agent.decisionState(),
+                "选择暗票。酒保从票多的一方抽一人，平票时双方都可抽，再配一名异阵营酒客。亮票后两席都会被公布。",
+                Map.of("TRUST", "信任行动者", "DOUBT", "怀疑行动者"), fallback);
         scheduler.schedule(() -> {
             synchronized (room) {
                 if (room.getAudit() != null && room.getAudit().auditId() == audit.auditId()

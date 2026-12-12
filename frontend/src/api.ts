@@ -78,9 +78,7 @@ function randomOf<T>(arr: T[]): T {
   return arr[Math.floor(Math.random() * arr.length)]
 }
 
-function genMockNickname(roomId: string): NicknameTicket {
-  const r = mockRegistry[roomId]
-  const used = new Set(Object.values(r?.names ?? {}))
+export function genMockNickname(used: Set<string>): NicknameTicket {
   let nickname = ''
   for (let i = 0; i < 30; i++) {
     const cand = `${randomOf(ADJ)}${randomOf(NOUN)}${randomOf(VERB)}`
@@ -97,7 +95,7 @@ export async function randomNickname(roomId: string): Promise<ApiResponse<Nickna
   if (USE_MOCK) {
     const r = mockRegistry[roomId]
     if (!r) return { ok: false, error: { code: 'ROOM_NOT_FOUND', message: '房间不存在' } }
-    return { ok: true, data: genMockNickname(roomId) }
+    return { ok: true, data: genMockNickname(new Set(Object.values(r.names ?? {}))) }
   }
   return http<NicknameTicket>(`/api/rooms/${roomId}/nicknames/random`, { method: 'POST' })
 }
@@ -114,7 +112,7 @@ export async function joinRoom(
     const nickname = ticket.nickname.trim().slice(0, 12)
     const taken = Object.values(r.names ?? {}).includes(nickname)
     if (taken) return { ok: false, error: { code: 'NICKNAME_TAKEN', message: '昵称已被占用' } }
-    const seatId = r.joined
+    const seatId = randomOf([0, 1, 2, 3].filter((id) => r.names?.[id] == null))
     r.joined++
     r.names = r.names ?? {}
     r.names[seatId] = nickname

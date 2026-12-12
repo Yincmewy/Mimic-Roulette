@@ -2,7 +2,7 @@
 // MockTransport：本地完整状态机（协议 v1.0 全部事件，含酒保对账与预设短句），
 //               并通过 BroadcastChannel + localStorage 租约在多标签页间同步。
 // RawWSTransport：联调 Spring Boot 原生 WebSocket（token/reqId/seq/ping/关闭码/退避重连）。
-import { mockRegistry } from './api'
+import { genMockNickname, mockRegistry } from './api'
 import {
   PHRASE_CONTENT,
   type AccuseResultPayload,
@@ -80,9 +80,8 @@ const POISON = 2
 const MAX_HP = 3
 const AUDIT_EVERY_DRINKS = 2
 const MAX_AUDITS = 2
+const AUDIT_ABSTAIN_CHANCE = 0.10
 
-const HUMAN_NAMES = ['熬夜冠军', '不加冰', '格瓦斯刺客', '清醒路人']
-const AI_NAMES = ['夜猫子', '微醺之魂', '伪装路人', '假面酒客']
 const BARTENDER_LINES = [
   '来，说句实话：刚才这位，你信还是不信？',
   '酒保对账时间。刚才那杯，大家心里有数吗？',
@@ -201,7 +200,8 @@ export class MockTransport implements Transport {
   private isHost = false
   private electionResolved = false
   private pending: ClientEvent[] = []
-  private remoteSeats = new Set<number>()
+  private remoteSeats = new Map<number, string>()
+  private aiNicknames: string[] = []
   private hostUid = Math.random().toString(36).slice(2)
   private leaseTimer: number | null = null
 
@@ -219,6 +219,7 @@ export class MockTransport implements Transport {
   connect(roomId: string, token: string) {
     this.close()
     this.remoteSeats.clear()
+    this.aiNicknames = []
     this.roomId = roomId
     this.role = token.startsWith('s_') ? 'screen' : 'player'
     this.userSeat = this.role === 'player' ? Number(token.split('_').pop() ?? 0) : -1
@@ -254,24 +255,35 @@ export class MockTransport implements Transport {
     this.schedule(() => this.mockBanter(), 6000)
   }
 
-  // ── 座位规划：真人（本 tab + 远端已入座）优先低位，AI 占高位 ─────────────
+  // 保留已入座玩家的座位，其余座位随机分配阵营，昵称共用同一个抽签池。
   private planSeats(aiCount: number) {
-    const claimed = new Set<number>()
-    if (this.userSeat >= 0) claimed.add(this.userSeat)
-    for (const s of this.remoteSeats) claimed.add(s)
-    const seatOfUser = this.userSeat
-    this.seats = [0, 1, 2, 3].map((i) => {
-      const isAI = !claimed.has(i) && i >= 4 - aiCount
+    const registered = mockRegistry[this.roomId]?.names ?? {}
+    const used = new Set([...Object.values(registered), ...this.remoteSeats.values()])
+    // 切换人数只重排座位。预留的化名与后来入座的真人重名时才重抽。
+    for (let i = 0; i < 2; i++) {
+      if (!this.aiNicknames[i] || used.has(this.aiNicknames[i])) {
+        this.aiNicknames[i] = genMockNickname(used).nickname
+      }
+      used.add(this.aiNicknames[i])
+    }
+    const ids = [0, 1, 2, 3]
+    const available = ids.filter((id) => id !== this.userSeat && !this.remoteSeats.has(id) && registered[id] == null)
+    const aiSeats = this.shuffle(available).slice(0, aiCount).sort()
+    this.seats = ids.map((i) => {
+      const aiIndex = aiSeats.indexOf(i)
+      const nickname = aiIndex >= 0 ? this.aiNicknames[aiIndex]
+        : this.remoteSeats.get(i) ?? registered[i] ?? genMockNickname(used).nickname
+      used.add(nickname)
       return {
         seatId: i,
-        nickname: claimed.has(i) ? '我' : isAI ? AI_NAMES[i] : HUMAN_NAMES[i],
+        nickname,
         hp: MAX_HP,
         alive: true,
         items: [],
         isTyping: false,
-        isAI,
-        isUser: i === seatOfUser,
-        isRemoteHuman: false,
+        isAI: aiIndex >= 0,
+        isUser: i === this.userSeat,
+        isRemoteHuman: this.remoteSeats.has(i),
         handcuffed: false,
         accuseUsed: false,
         revealed: null,
@@ -418,15 +430,9 @@ export class MockTransport implements Transport {
     if (m.role !== 'player') return
     if (this.phase !== 'LOBBY') return
     if (m.seatId < 0 || m.seatId > 3) return
-    this.remoteSeats.add(m.seatId)
+    this.remoteSeats.set(m.seatId, m.nickname)
     const reg = mockRegistry[this.roomId]
     this.planSeats(reg?.aiCount ?? 2)
-    const s = this.seats[m.seatId]
-    if (s) {
-      s.nickname = m.nickname
-      s.isRemoteHuman = true
-      s.isUser = false
-    }
     this.emitSnapshot()
   }
 
@@ -559,6 +565,7 @@ export class MockTransport implements Transport {
   // ── 开局与轮转 ──────────────────────────────────────────────────────────
   private startGame() {
     mockRegistry[this.roomId].started = true
+    this.auditEnabled = this.seats.filter((s) => s.isAI).length === 2
     this.round = 0
     this.winner = null
     this.drinksConsumed = 0
@@ -752,15 +759,17 @@ export class MockTransport implements Transport {
     if (this.checkWin()) return this.finishGame()
     this.schedule(() => {
       if (this.winner) return
-      if (this.remainingDrinks.length === 0) return this.beginRound()
-      // 酒保对账：每整场累计 2 杯触发一次，最多 2 次
+      // 四席两 AI 桌已有两条线索（含拍桌揭面）时，再给新线索就会公开全桌身份。
+      const revealed = this.seats.filter((s) => s.revealed != null).length
       if (
         this.auditEnabled &&
         this.auditHistory.length < MAX_AUDITS &&
+        revealed + this.auditHistory.length < 2 &&
         this.drinksConsumed % AUDIT_EVERY_DRINKS === 0
       ) {
         return this.startAudit(result, extra, actorSeat)
       }
+      if (this.remainingDrinks.length === 0) return this.beginRound()
       this.nextTurn(extra ? actorSeat : this.nextAlive(actorSeat))
     }, RESOLVE_MS)
   }
@@ -781,15 +790,14 @@ export class MockTransport implements Transport {
     this.emit({ event: 'audit_caption', payload: { auditId, text: this.auditCaption } })
     this.emitStateChanged()
     this.emitSnapshot()
-    // AI 投票（1~4s 随机延迟）；真人（本地/远端）等客户端 audit_vote，超时弃权
+    // 模拟酒客无论阵营都可能等到截止弃权，已入座玩家自行投票。
     for (const s of this.seats) {
-      if (s.isAI && s.alive) {
-        this.schedule(() => {
-          if (this.phase === 'AUDIT_VOTE' && this.audit?.auditId === auditId) {
-            this.castVoteInternal(s.seatId, auditId, this.pick<AuditChoice>(['TRUST', 'DOUBT']))
-          }
-        }, 1500 + Math.random() * 2500)
-      }
+      if (!s.alive || s.isUser || s.isRemoteHuman || Math.random() < AUDIT_ABSTAIN_CHANCE) continue
+      this.schedule(() => {
+        if (this.phase === 'AUDIT_VOTE' && this.audit?.auditId === auditId) {
+          this.castVoteInternal(s.seatId, auditId, this.pick<AuditChoice>(['TRUST', 'DOUBT']))
+        }
+      }, 1500 + Math.random() * 2500)
     }
     this.schedule(() => this.finalizeAudit(), AUDIT_MS)
   }
@@ -816,15 +824,14 @@ export class MockTransport implements Transport {
     const voteStrs = this.seats.map((s, i) =>
       !s.alive ? 'OUT' : this.votes[i] ?? 'ABSTAIN',
     )
-    const checkedSeats = this.pickCheckedSeats(voteStrs, topic)
-    const aiCount = checkedSeats.filter((i) => this.seats[i]?.isAI).length
+    const checkedSeats = this.pickCheckedSeats(voteStrs)
     const result: AuditResultPayload = {
       auditId,
       round: this.round,
       topic,
       votes: voteStrs,
       checkedSeats,
-      aiCount,
+      aiCount: 1,
     }
     this.auditHistory.push(result)
     this.audit = null
@@ -839,20 +846,21 @@ export class MockTransport implements Transport {
     else this.nextTurn(next.extra ? next.actorSeat : this.nextAlive(next.actorSeat))
   }
 
-  /** 简化选座：优先票多一方的两席，不足则取前两个存活座（协议 12.3 的演示版） */
-  private pickCheckedSeats(votes: string[], topic: ActionResultPayload): number[] {
-    const trusters: number[] = []
-    const doubters: number[] = []
-    this.seats.forEach((s, i) => {
-      if (!s.alive) return
-      if (votes[i] === 'TRUST') trusters.push(i)
-      else if (votes[i] === 'DOUBT') doubters.push(i)
+  /** 票型决定第一席，第二席从异阵营中抽取。复查必须与首查交叉。 */
+  private pickCheckedSeats(votes: string[]): number[] {
+    const trust = votes.filter((v) => v === 'TRUST').length
+    const doubt = votes.filter((v) => v === 'DOUBT').length
+    const anchors = this.seats.filter((s) => {
+      if (trust + doubt === 0) return s.alive
+      const vote = votes[s.seatId]
+      return (vote === 'TRUST' && trust >= doubt) || (vote === 'DOUBT' && doubt >= trust)
     })
-    const side = trusters.length >= doubters.length ? trusters : doubters
-    if (side.length >= 2) return side.slice(0, 2)
-    const alive = this.seats.filter((s) => s.alive).map((s) => s.seatId)
-    void topic
-    return alive.slice(0, 2)
+    const anchor = this.pick(anchors)
+    const first = this.auditHistory[0]?.checkedSeats
+    const partners = this.seats.filter((s) =>
+      s.isAI !== anchor.isAI && (!first || first.includes(s.seatId) !== first.includes(anchor.seatId)),
+    )
+    return [anchor.seatId, this.pick(partners).seatId].sort((a, b) => a - b)
   }
 
   // ── 道具 / 拍桌 ──────────────────────────────────────────────────────────
@@ -1128,7 +1136,11 @@ export class MockTransport implements Transport {
         poisonLeft: raw.poisonLeft,
         currentDoubled: raw.doubled,
       },
-      lobby: inLobby ? { humanJoined: mockRegistry[this.roomId]?.joined ?? 0, humanSlots } : null,
+      lobby: inLobby ? {
+        humanJoined: mockRegistry[this.roomId]?.joined ?? 0,
+        humanSlots,
+        ...(this.role === 'screen' && { aiNicknames: raw.seats.filter(s => s.isAI).map(s => s.nickname) }),
+      } : null,
       seats,
       recentChats: raw.recentChats.slice(-20),
       auditEnabled: raw.auditEnabled,

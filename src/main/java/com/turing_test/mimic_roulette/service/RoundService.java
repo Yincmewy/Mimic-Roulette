@@ -125,9 +125,9 @@ public class RoundService {
                 for (Seat seat : room.getSeats()) {
                     if (seat.getRevealed() != null) publicCamps.put(seat.getSeatId(), seat.getRevealed());
                 }
-                var solver = new WorldSolver(2, publicCamps, room.getAuditHistory());
-                if (!solver.solvedForEveryone()) {
-                    openAudit(room, solver, next, extra);
+                var pairs = new WorldSolver(2, publicCamps, room.getAuditHistory()).auditPairs();
+                if (!pairs.isEmpty()) {
+                    openAudit(room, pairs, next, extra);
                     return;
                 }
             }
@@ -158,7 +158,7 @@ public class RoundService {
         else nextTurn(room, next, extra);
     }
 
-    private void openAudit(Room room, WorldSolver solver, int next, boolean extra) {
+    private void openAudit(Room room, List<List<Integer>> pairs, int next, boolean extra) {
         room.setCurrentTurnSeat(null);
         enter(room, GameState.AUDIT_VOTE, 10_000, () -> {
             var opened = room.getAudit();
@@ -166,9 +166,9 @@ public class RoundService {
                 var choice = room.getAuditVotes().get(seat.getSeatId());
                 return choice != null ? choice.name() : seat.isAlive() ? "ABSTAIN" : "OUT";
             }).toList();
-            var pair = solver.selectPair(votes);
-            int count = (int) pair.stream().filter(id -> room.getSeats().get(id).getCamp() == Camp.AI).count();
-            var result = new Audit.Result(opened.auditId(), opened.round(), opened.topic(), votes, pair, count);
+            var draws = auditDraws(pairs, votes, room.getSeats());
+            var pair = draws.get(ThreadLocalRandom.current().nextInt(draws.size()));
+            var result = new Audit.Result(opened.auditId(), opened.round(), opened.topic(), votes, pair, 1);
             room.getAuditHistory().add(result);
             room.setAudit(null);
             room.setAuditCaption(null);
@@ -191,6 +191,29 @@ public class RoundService {
                         }
                     }
                 });
+    }
+
+    /** 每个入选的座位和它的每个异阵营搭档各组成一张签。 */
+    static List<List<Integer>> auditDraws(List<List<Integer>> pairs, List<String> votes, List<Seat> seats) {
+        int trust = Collections.frequency(votes, "TRUST");
+        int doubt = Collections.frequency(votes, "DOUBT");
+        var draws = new ArrayList<List<Integer>>();
+        for (int anchor = 0; anchor < votes.size(); anchor++) {
+            boolean eligible = switch (votes.get(anchor)) {
+                case "TRUST" -> trust >= doubt;
+                case "DOUBT" -> doubt >= trust;
+                case "ABSTAIN" -> trust + doubt == 0;
+                default -> false;
+            };
+            if (!eligible) continue;
+            // 首查时每人有两个搭档，复查时只剩一个。两席都入选时保留两签。
+            for (var pair : pairs) {
+                if (pair.contains(anchor) && seats.get(pair.get(0)).getCamp() != seats.get(pair.get(1)).getCamp()) {
+                    draws.add(pair);
+                }
+            }
+        }
+        return draws;
     }
 
     void accuse(Room room, Seat accuser, Seat target, long remaining) {

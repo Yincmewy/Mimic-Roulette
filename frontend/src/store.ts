@@ -36,6 +36,7 @@ export const transport: Transport = USE_MOCK
   : new RawWSTransport(wsUrl.href)
 
 export interface FX {
+  drink?: { index: number; result: ActionResultPayload }
   redFlash: number
   shake: number
   glitch: number
@@ -102,6 +103,11 @@ export const useGame = create<GameStore>((set, get) => {
     location.hash = '#/join'
   }
 
+  // 对账结算后服务端会立即发下一回合或换轮提示，两条消息共用浮层。
+  function showTurnBanner(banner: string) {
+    set({ fx: fxOf({ banner, auditFx: get().fx.auditFx }) })
+  }
+
   transport.setHandlers({
     onSnapshot(s) {
       const previous = get().snapshot
@@ -123,16 +129,16 @@ export const useGame = create<GameStore>((set, get) => {
     onRoundStarted(p) {
       if (get().role === 'screen') playPresetCategory('round_started')
       sfx.roundStart()
-      set({ fx: fxOf({ banner: `第 ${p.round} 轮 · ${p.total} 杯 = ${p.safe} 安全 + ${p.poison} 毒酒，洗牌发道具` }) })
+      showTurnBanner(`第 ${p.round} 轮　${p.safe} 杯安全酒，${p.poison} 杯毒酒`)
     },
     onTurnStarted(p) {
       const my = get().mySeatId
       if (p.skipped.includes(my ?? -1)) {
         sfx.slam()
-        set({ fx: fxOf({ banner: '你被手铐铐住，本回合跳过！' }) })
+        showTurnBanner('你被手铐铐住，本回合跳过！')
       } else if (p.seatId === my) {
         sfx.pop()
-        set({ fx: fxOf({ banner: p.extraTurn ? '安全酒！连动一回合' : '轮到你行动了' }) })
+        showTurnBanner(p.extraTurn ? '安全酒！连动一回合' : '轮到你行动了')
       }
     },
     onItemUsed(p) {
@@ -145,8 +151,8 @@ export const useGame = create<GameStore>((set, get) => {
       else sfx.slam()
       const texts: Record<ItemType, string> = {
         peek: `${actor} 偷看了一眼`,
-        swap: `${actor} 用了暗手调包（换了哪两杯？只有 TA 知道）`,
-        double: `${actor} 给当前这杯加了烈酒加倍`,
+        swap: `${actor} 调换了酒杯`,
+        double: `${actor} 让这杯的伤害加倍`,
         handcuff: `${actor} 用禁酒手铐锁住了 ${p.targetSeat != null ? seatName(get().snapshot!, p.targetSeat) : ''} 的下一次行动`,
       }
       set({ fx: fxOf({ banner: texts[p.itemType] }) })
@@ -154,7 +160,7 @@ export const useGame = create<GameStore>((set, get) => {
     onPeekResult(p) {
       set({
         fx: fxOf({
-          banner: `👁️ 你偷看到即将被喝的这一杯是【${p.result === 'poison' ? '恶魔毒酒 ☠️' : '安全果酒 🍹'}】`,
+          banner: `你看到的是${p.result === 'poison' ? '毒酒' : '安全酒'}`,
         }),
       })
     },
@@ -162,27 +168,31 @@ export const useGame = create<GameStore>((set, get) => {
       const s = get().snapshot
       const actor = s ? seatName(s, p.actorSeat) : `${p.actorSeat + 1}号`
       const drinker = s ? seatName(s, p.drinkerSeat) : `${p.drinkerSeat + 1}号`
+      // action_result 先于扣杯快照到达，记录刚喝掉的位置以播放送杯动画。
+      const drink = s ? { index: s.drinks.total - s.drinks.remaining, result: p } : undefined
       if (p.drinkResult === 'poison') {
         if (get().role === 'screen') playPresetCategory('poison_hit')
         sfx.poison()
         sfx.heartbeat()
         set({
           fx: fxOf({
+            drink,
             redFlash: Date.now(),
             shake: Date.now(),
             banner: p.timeout
-              ? `⏰ ${drinker} 超时被强制灌下毒酒，扣 ${p.damage} 血！`
-              : `☠️ ${drinker} 喝到了恶魔毒酒，扣 ${p.damage} 血${p.doubled ? '（加倍）' : ''}！`,
+              ? `${drinker} 超时自饮，生命 −${p.damage}`
+              : `${drinker} 喝到毒酒，生命 −${p.damage}${p.doubled ? '（加倍）' : ''}！`,
           }),
         })
       } else {
         sfx.safe()
         set({
           fx: fxOf({
+            drink,
             banner:
               p.action === 'DRINK_SELF'
-                ? `🍹 ${actor} 自饮安全果酒${p.extraTurn ? '，摸 1 道具 + 连动一回合' : ''}`
-                : `🍹 ${drinker} 被敬了一杯安全果酒，无事发生`,
+                ? `${actor} 自饮安全果酒${p.extraTurn ? '，再行动一次' : ''}`
+                : `${drinker} 喝到安全酒`,
           }),
         })
       }
@@ -197,13 +207,13 @@ export const useGame = create<GameStore>((set, get) => {
         if (get().role === 'screen') playAccuseSuccessCombo()
         sfx.alarm()
         set({
-          fx: fxOf({ glitch: Date.now(), accuse: { targetSeat: p.targetSeat, success: true }, banner: '揭穿成功！AI 电子故障，爆头淘汰' }),
+          fx: fxOf({ glitch: Date.now(), accuse: { targetSeat: p.targetSeat, success: true }, banner: `${p.targetSeat + 1} 号是 AI，立即出局` }),
         })
       } else {
         if (get().role === 'screen') playPresetCategory('accuse_fail')
         sfx.slam()
         set({
-          fx: fxOf({ redFlash: Date.now(), shake: Date.now(), accuse: { targetSeat: p.targetSeat, success: false }, banner: '指认失败！你被灌下双倍毒酒（扣 2 血）' }),
+          fx: fxOf({ redFlash: Date.now(), shake: Date.now(), accuse: { targetSeat: p.targetSeat, success: false }, banner: `指认错误，${p.accuserSeat + 1} 号生命 −2` }),
         })
       }
     },
@@ -213,11 +223,13 @@ export const useGame = create<GameStore>((set, get) => {
     },
     onAuditStarted() {
       sfx.slam()
-      set({ fx: fxOf({ banner: '🍸 酒保对账：你信这位行动者吗？10 秒暗票' }) })
+      set({ fx: fxOf({}) })
     },
     onAuditCaption(p) {
-      // 酒保开场白：快照 auditCaption 会带；此处仅提示音
-      void p
+      const snapshot = get().snapshot
+      if (snapshot?.audit?.auditId === p.auditId) {
+        set({ snapshot: { ...snapshot, auditCaption: p.text } })
+      }
     },
     onAuditResult(p) {
       sfx.ice()
@@ -351,9 +363,12 @@ export const useGame = create<GameStore>((set, get) => {
     },
 
     vote(choice) {
-      const audit = get().snapshot?.audit
-      if (!audit) return
+      const snapshot = get().snapshot
+      const audit = snapshot?.audit
+      if (!audit || !snapshot.you || snapshot.you.auditChoice) return
       transport.send({ event: 'audit_vote', payload: { auditId: audit.auditId, choice } })
+      // 真后端锁票只回私有 ack，主动同步本人视角以确认投票。模拟局已主动发快照。
+      if (!USE_MOCK) transport.send({ event: 'sync_request', payload: {} })
     },
 
     act(action, targetSeat) {
