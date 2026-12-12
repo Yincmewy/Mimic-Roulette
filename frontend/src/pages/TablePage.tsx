@@ -28,8 +28,12 @@ export default function TablePage() {
   // 屏幕常亮
   useEffect(() => {
     let lock: WakeLockSentinel | null = null
+    let disposed = false
     const request = () => {
-      navigator.wakeLock?.request('screen').then((l) => (lock = l)).catch(() => {})
+      navigator.wakeLock?.request('screen').then((next) => {
+        if (disposed || (lock && !lock.released)) return next.release()
+        lock = next
+      }).catch(() => {})
     }
     request()
     const onVis = () => {
@@ -37,6 +41,7 @@ export default function TablePage() {
     }
     document.addEventListener('visibilitychange', onVis)
     return () => {
+      disposed = true
       document.removeEventListener('visibilitychange', onVis)
       lock?.release().catch(() => {})
     }
@@ -56,7 +61,8 @@ export default function TablePage() {
   }
 
   const you = snapshot.you
-  const isMyTurn = snapshot.state === 'PLAYER_TURN' && snapshot.currentTurnSeat === mySeatId
+  const alive = snapshot.seats.some((seat) => seat.seatId === mySeatId && seat.alive)
+  const isMyTurn = alive && snapshot.state === 'PLAYER_TURN' && snapshot.currentTurnSeat === mySeatId
   const myItems = you?.items ?? []
   const targeting = selectTarget !== null
   const turnPlayer = snapshot.seats.find((s) => s.seatId === snapshot.currentTurnSeat)
@@ -143,7 +149,7 @@ export default function TablePage() {
               <button
                 key={it}
                 className={`btn btn-ghost flex-col !gap-0 px-0 w-[56px] h-[56px] ${active ? '!brightness-125' : ''}`}
-                disabled={owned === 0 || !isMyTurn}
+                disabled={owned === 0 || !isMyTurn || (it === 'swap' && snapshot.drinks.remaining < 2) || (it === 'double' && snapshot.drinks.currentDoubled)}
                 onClick={() => {
                   if (!isMyTurn) return
                   if (it === 'peek' || it === 'double') useItem(it)
@@ -185,7 +191,7 @@ export default function TablePage() {
         </div>
         <button
           className="btn btn-gold w-full py-2.5 text-[13px]"
-          disabled={snapshot.state !== 'PLAYER_TURN' || (you?.accuseLeft ?? 0) <= 0}
+          disabled={!alive || snapshot.state !== 'PLAYER_TURN' || (you?.accuseLeft ?? 0) <= 0}
           onClick={() => setSelectTarget(selectTarget === 'accuse' ? null : 'accuse')}
           title={snapshot.state !== 'PLAYER_TURN' ? '只能在回合进行中拍桌' : ''}
         >

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useGame } from '../store'
 import { A } from '../assets'
 
@@ -13,37 +13,36 @@ export default function FxLayer() {
   const clearBanner = useGame((s) => s.clearBanner)
   const clearAuditFx = useGame((s) => s.clearAuditFx)
 
-  const [showPoison, setShowPoison] = useState(false)
-  const [showReveal, setShowReveal] = useState(false)
-  const [showBanner, setShowBanner] = useState(false)
-  const bannerTimer = useRef<number | null>(null)
+  const isScreen = useGame((s) => s.role === 'screen')
+  const [banners, setBanners] = useState<string[]>([])
 
-  // 毒酒：0.83s 动画
+  const [poisonFrame, setPoisonFrame] = useState(0)
+  const [revealFrame, setRevealFrame] = useState(0)
   useEffect(() => {
-    if (!redFlash) return
-    setShowPoison(true)
-    const t = window.setTimeout(() => setShowPoison(false), 900)
+    if (redFlash) setPoisonFrame(redFlash)
+    if (glitch) setRevealFrame(glitch)
+  }, [redFlash, glitch])
+  useEffect(() => {
+    if (!poisonFrame) return
+    const t = window.setTimeout(() => setPoisonFrame(0), 900)
     return () => clearTimeout(t)
-  }, [redFlash])
-
-  // 揭穿 AI：1.5s 故障动画
+  }, [poisonFrame])
   useEffect(() => {
-    if (!glitch) return
-    setShowReveal(true)
-    const t = window.setTimeout(() => setShowReveal(false), 1600)
+    if (!revealFrame) return
+    const t = window.setTimeout(() => setRevealFrame(0), 1600)
     return () => clearTimeout(t)
-  }, [glitch])
+  }, [revealFrame])
 
-  // 结算播报
+  // 保留紧邻的两步大屏播报，后续动作不会立即覆盖刚出现的道具提示。
   useEffect(() => {
-    if (!banner) return
-    setShowBanner(true)
-    if (bannerTimer.current) clearTimeout(bannerTimer.current)
-    bannerTimer.current = window.setTimeout(() => {
-      setShowBanner(false)
-      clearBanner()
-    }, 2400)
-  }, [banner, clearBanner])
+    if (!banner) {
+      setBanners([])
+      return
+    }
+    setBanners(previous => isScreen ? [...previous.slice(-1), banner] : [banner])
+    const t = window.setTimeout(clearBanner, 2400)
+    return () => clearTimeout(t)
+  }, [banner, isScreen, clearBanner])
 
   // 拍桌冻结 4s 后清除
   useEffect(() => {
@@ -74,9 +73,9 @@ export default function FxLayer() {
       />
 
       {/* 毒酒红闪（webp 动画，key 重触发） */}
-      {showPoison && (
+      {!!poisonFrame && (
         <img
-          key={`poison-${redFlash}`}
+          key={`poison-${poisonFrame}`}
           src={A.fxPoison}
           alt=""
           className="fixed inset-0 w-full h-full object-cover pointer-events-none z-[95]"
@@ -84,9 +83,9 @@ export default function FxLayer() {
       )}
 
       {/* 揭穿 AI 故障 */}
-      {showReveal && (
+      {!!revealFrame && (
         <img
-          key={`reveal-${glitch}`}
+          key={`reveal-${revealFrame}`}
           src={A.fxReveal}
           alt=""
           className="fixed inset-0 w-full h-full object-cover pointer-events-none z-[96]"
@@ -111,9 +110,9 @@ export default function FxLayer() {
               }}
             />
             <div className="absolute left-1/2 top-[30%] -translate-x-1/2 text-center">
-              <div className="text-3xl mb-2">{accuse.success ? '🤖💥' : '😱'}</div>
+              <div className="text-3xl mb-2">{accuse.success == null ? '🔍' : accuse.success ? '🤖💥' : '😱'}</div>
               <div className="neon-flicker text-2xl font-bold" style={{ color: 'var(--accent)' }}>
-                {accuse.success ? '揭 穿 成 功' : '冤 枉 真 人'}
+                {accuse.success == null ? '等 待 揭 面' : accuse.success ? '揭 穿 成 功' : '冤 枉 真 人'}
               </div>
             </div>
           </div>
@@ -138,10 +137,10 @@ export default function FxLayer() {
         </div>
       )}
 
-      {showBanner && (
+      {banner && (
         <div className="absolute left-1/2 top-[22%] -translate-x-1/2 z-[97] pointer-events-none">
-          <div className="resolve-banner panel px-5 py-3 text-center font-bold text-lg">
-            {banner}
+          <div key={banner} className="resolve-banner panel px-5 py-3 text-center font-bold text-lg">
+            {banners.map((line, index) => <div key={index}>{line}</div>)}
           </div>
         </div>
       )}

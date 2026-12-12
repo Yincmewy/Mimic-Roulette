@@ -11,7 +11,7 @@ import {
   clearSession,
   clearToken,
 } from './api'
-import { playAccuseSuccessCombo, playBgm, playPresetCategory, sfx } from './audio'
+import { playAccuseSuccessCombo, playBgm, playPresetCategory, sfx, stopBgm } from './audio'
 import { ERROR_TEXT } from './types'
 import type {
   ActionResultPayload,
@@ -39,7 +39,7 @@ export interface FX {
   redFlash: number
   shake: number
   glitch: number
-  accuse: { targetSeat: number; success: boolean } | null
+  accuse: { targetSeat: number; success?: boolean } | null
   banner: string
   auditFx: AuditResultPayload | null // 对账结果浮层
 }
@@ -54,14 +54,14 @@ interface GameStore {
   gameOver: GameOverPayload | null
   clockOffset: number
   errorToast: string
-  busy: boolean
+  reconnecting: boolean
+  leaveRoom: () => void
   fx: FX
   selectTarget: 'toast' | 'handcuff' | 'swap' | 'accuse' | null
 
   // 流程
   createRoomAsScreen: (aiCount: number) => Promise<boolean>
   joinAsPlayer: (roomId: string, ticket: NicknameTicket) => Promise<{ ok: boolean; msg?: string }>
-  reconnect: () => boolean
   restoreSession: () => boolean
   requestSync: () => void
   // 房主
@@ -88,11 +88,31 @@ function fxOf(partial: Partial<FX>): FX {
 export const useGame = create<GameStore>((set, get) => {
   const seatName = (s: Snapshot, id: number) => s.seats.find((x) => x.seatId === id)?.nickname ?? `${id + 1}号`
 
+  function leaveRoom(clearCredentials = true) {
+    transport.close()
+    stopBgm()
+    if (clearCredentials && loadSession()?.roomId === get().roomId) {
+      clearToken(get().roomId)
+      clearSession()
+    }
+    set({
+      role: null, roomId: '', nickname: '', mySeatId: null, snapshot: null,
+      chat: [], gameOver: null, selectTarget: null, reconnecting: false, fx: fxOf({}),
+    })
+    location.hash = '#/join'
+  }
+
   transport.setHandlers({
     onSnapshot(s) {
-      // 开局座位可能被服务端重排：以快照 you.seatId 为准
-      if (s.you && s.you.seatId !== get().mySeatId) set({ mySeatId: s.you.seatId })
-      set({ snapshot: s })
+      const previous = get().snapshot
+      const changed = previous?.state !== s.state || previous?.currentTurnSeat !== s.currentTurnSeat
+      set({
+        snapshot: s,
+        reconnecting: false,
+        mySeatId: s.you?.seatId ?? null,
+        selectTarget: changed ? null : get().selectTarget,
+        chat: !previous || get().reconnecting || previous.state === 'LOBBY' ? s.recentChats : get().chat,
+      })
     },
     onServerTime(t) {
       set({ clockOffset: t - Date.now() })
@@ -170,7 +190,7 @@ export const useGame = create<GameStore>((set, get) => {
     onAccuseStarted(p) {
       if (get().role === 'screen') playPresetCategory('accuse_started')
       sfx.freeze()
-      set({ fx: fxOf({ accuse: { targetSeat: p.targetSeat, success: true }, banner: '拍桌指认！全场冻结 4 秒' }) })
+      set({ fx: fxOf({ accuse: { targetSeat: p.targetSeat }, banner: '拍桌指认！全场冻结 4 秒' }) })
     },
     onAccuseResult(p) {
       if (p.success) {
@@ -230,33 +250,25 @@ export const useGame = create<GameStore>((set, get) => {
       })
     },
     onGameOver(p) {
+      if (get().gameOver) return
       if (p.winner === 'human') sfx.victory()
       else sfx.defeat()
       set({ gameOver: p })
     },
     onError(code, message) {
-      if (code === 'INVALID_TOKEN') {
-        // 协议 3.3：清除本地 token，回到扫码页
-        clearToken(get().roomId)
-        clearSession()
-        location.hash = '#/join'
-      }
+      if (code === 'INVALID_TOKEN') leaveRoom()
       set({ errorToast: message || ERROR_TEXT[code] || code })
     },
     onClose(code) {
-      if (code === 4001) {
-        // token 无效 / 房间不存在：清 token 回扫码页
-        clearToken(get().roomId)
-        clearSession()
-        location.hash = '#/join'
+      if (code === 4001 || code === 4003) {
+        leaveRoom()
+        set({ errorToast: '房间已失效，请重新入座' })
       } else if (code === 4002) {
-        // 被顶号：提示，不自动重连（RawWS 已停止重连）
+        // 新标签页可能正在使用同一份凭证，保留本地存储。
+        leaveRoom(false)
         set({ errorToast: '账号在别处登录，本页已断开' })
-      } else if (code === 4003) {
-        // 房间已解散：回首页
-        clearToken(get().roomId)
-        clearSession()
-        location.hash = '#/join'
+      } else {
+        set({ reconnecting: true, selectTarget: null })
       }
     },
   })
@@ -271,7 +283,8 @@ export const useGame = create<GameStore>((set, get) => {
     gameOver: null,
     clockOffset: 0,
     errorToast: '',
-    busy: false,
+    reconnecting: false,
+    leaveRoom: () => leaveRoom(),
     fx: fxOf({}),
     selectTarget: null,
 
@@ -281,9 +294,10 @@ export const useGame = create<GameStore>((set, get) => {
         set({ errorToast: ERROR_TEXT[res.error.code] })
         return false
       }
+      if (get().role) leaveRoom()
       saveToken(res.data.roomId, res.data.screenKey)
       saveSession({ roomId: res.data.roomId, role: 'screen', nickname: '大屏' })
-      set({ role: 'screen', roomId: res.data.roomId, nickname: '大屏', mySeatId: null })
+      set({ role: 'screen', roomId: res.data.roomId, nickname: '大屏', mySeatId: null, reconnecting: true })
       transport.connect(res.data.roomId, res.data.screenKey)
       playBgm('game')
       return true
@@ -295,35 +309,31 @@ export const useGame = create<GameStore>((set, get) => {
         set({ errorToast: ERROR_TEXT[res.error.code] })
         return { ok: false, msg: ERROR_TEXT[res.error.code] }
       }
+      if (get().role) leaveRoom()
       saveToken(roomId, res.data.playerToken)
       saveSession({ roomId, role: 'player', nickname: res.data.nickname })
-      set({ role: 'player', roomId, nickname: res.data.nickname, mySeatId: res.data.seatId })
+      set({ role: 'player', roomId, nickname: res.data.nickname, mySeatId: res.data.seatId, reconnecting: true })
       transport.connect(roomId, res.data.playerToken)
       playBgm('lobby')
       return { ok: true }
     },
 
-    reconnect() {
-      const st = get()
-      if (!st.roomId || !st.role) return false
-      const token = loadToken(st.roomId)
-      if (!token) return false
-      transport.connect(st.roomId, token)
-      return true
-    },
-
     restoreSession() {
+      if (get().role) return true
       const session = loadSession()
       if (!session) return false
       const token = loadToken(session.roomId)
       if (!token) return false
-      set({ roomId: session.roomId, role: session.role, nickname: session.nickname })
+      set({ roomId: session.roomId, role: session.role, nickname: session.nickname, reconnecting: true })
       transport.connect(session.roomId, token)
       return true
     },
 
     requestSync() {
-      if (get().snapshot) transport.send({ event: 'sync_request', payload: {} })
+      if (get().snapshot && !get().gameOver) {
+        set({ reconnecting: true, selectTarget: null })
+        transport.send({ event: 'sync_request', payload: {} })
+      }
     },
 
     hostConfig(n) {

@@ -186,6 +186,21 @@ class GameRulesTests {
     }
 
     @Test
+    void acceptedActionInvalidatesAlreadyQueuedDeadlineAndLateClicks() {
+        Runnable queued = nextTask;
+        now = nextDeadline.minusMillis(1);
+        synchronized (room) {
+            toast(0, 1);
+        }
+        now = now.plusMillis(1);
+        queued.run();
+        rejected(ErrorCode.INVALID_STATE, () -> self(0));
+        assertThat(room.getCupsConsumed()).isOne();
+        assertThat(room.getDrinks()).hasSize(5);
+        verify(broadcaster, times(1)).broadcast(same(room), eq(ServerEvent.ACTION_RESULT), any());
+    }
+
+    @Test
     void expiredCommandsLoseToForcedSelfDrinkEvenWhileTheTimerIsQueued() {
         moveCup(DrinkResult.POISON, 0);
         seat(0).getItems().add(ItemType.DOUBLE);

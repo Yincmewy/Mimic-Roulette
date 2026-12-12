@@ -66,6 +66,8 @@ export default function App() {
   const route = useHashRoute()
   const role = useGame((s) => s.role)
   const snapshot = useGame((s) => s.snapshot)
+  const gameOver = useGame((s) => s.gameOver)
+  const reconnecting = useGame((s) => s.reconnecting)
   const shake = useGame((s) => s.fx.shake)
   const errorToast = useGame((s) => s.errorToast)
   const clearError = useGame((s) => s.clearError)
@@ -74,7 +76,7 @@ export default function App() {
 
   // 有本地会话（token + roomId）则自动重连同一座位（协议 1.）
   useEffect(() => {
-    restoreSession()
+    if (!route.startsWith('join/')) restoreSession()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -84,13 +86,20 @@ export default function App() {
       if (document.visibilityState === 'visible') requestSync()
     }
     document.addEventListener('visibilitychange', onVis)
-    return () => document.removeEventListener('visibilitychange', onVis)
+    window.addEventListener('online', requestSync)
+    return () => {
+      document.removeEventListener('visibilitychange', onVis)
+      window.removeEventListener('online', requestSync)
+    }
   }, [requestSync])
 
   // 结算后自动跳复盘
   useEffect(() => {
-    if (snapshot?.state === 'GAME_OVER' && route !== 'result') location.hash = '#/result'
-  }, [snapshot?.state, route])
+    if (gameOver && route !== 'result') location.hash = '#/result'
+    else if (role === 'screen' && route === 'lobby' && snapshot && snapshot.state !== 'LOBBY') {
+      location.hash = '#/screen'
+    }
+  }, [gameOver, snapshot?.state, role, route])
 
   // 错误 toast 自动消失
   useEffect(() => {
@@ -125,10 +134,15 @@ export default function App() {
       <div className="tavern-bg-dim" />
       {role === 'screen' && ['lobby', 'screen', 'result'].includes(seg[0]) && <ScreenAudioButton />}
       {/* 页面内容 */}
-      <div key={shake || 'idle'} className={`relative z-10 min-h-0 flex-1 ${shake ? 'shake-anim' : ''}`}>
+      <div inert={reconnecting && route !== 'result' && seg[0] !== 'join'} key={shake || 'idle'} className={`relative z-10 min-h-0 flex-1 ${shake ? 'shake-anim' : ''}`}>
         {page}
       </div>
-      <FxLayer />
+      <FxLayer key={role ?? 'join'} />
+      {reconnecting && !gameOver && seg[0] !== 'join' && (
+        <div role="status" className="absolute left-1/2 top-12 -translate-x-1/2 z-[98] panel px-4 py-2 text-sm">
+          正在连接并同步牌局…
+        </div>
+      )}
       {errorToast && (
         <div
           className="absolute left-1/2 top-16 -translate-x-1/2 z-[98] panel px-4 py-2.5 text-[13px] font-semibold"

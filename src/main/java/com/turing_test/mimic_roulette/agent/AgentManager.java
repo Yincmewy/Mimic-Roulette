@@ -101,7 +101,7 @@ public class AgentManager {
 
     private void requestStep(AgentClient agent, Room room, TurnStartedPayload turn) {
         String persona = PERSONAS.get(turn.seatId() % PERSONAS.size());
-        brain.decide(agent.view(), persona, agent.itemsUsed()).thenAccept(decision -> {
+        brain.decide(agent.view(), persona, agent.itemsUsed()).thenAcceptAsync(decision -> {
             synchronized (room) {
                 if (!currentTurn(room, turn) || scheduler.getClock().millis() >= turn.deadline()) return;
                 if (decision == null) {
@@ -174,7 +174,7 @@ public class AgentManager {
         long lastChat = room.getSeats().get(agent.view().you().seatId()).getLastChatAt();
         long delay = Math.max(0, lastChat + 1600 - scheduler.getClock().millis());
         agent.chatTimer.arm(scheduler, room, scheduler.getClock().instant().plusMillis(delay), () -> {
-            if (room.getRound() == round) sayPreset(agent, room, option.phraseId(), option.targetSeat());
+            if (room.getState() != GameState.GAME_OVER && room.getRound() == round) sayPreset(agent, room, option.phraseId(), option.targetSeat());
         });
     }
 
@@ -201,7 +201,8 @@ public class AgentManager {
         String fallback = agent.wantsPeek() ? "peek" : "pass";
         var decision = models.decide(agent.decisionState(), "行动前使用哪个道具？", labels, fallback);
         long timeLeft = turn.deadline() - scheduler.getClock().millis();
-        scheduleTurnCommand(room, turn, Math.min(thinkingDelay(), Math.max(0, timeLeft / 2)), () -> {
+        long delay = brain.enabled() && decision.isDone() ? 0 : thinkingDelay();
+        scheduleTurnCommand(room, turn, Math.min(delay, Math.max(0, timeLeft / 2)), () -> {
             var item = items.get(decision.getNow(fallback));
             if (item != null) dispatch(agent, ClientEvent.USE_ITEM, item);
             scheduleDrink(agent, room, turn);
@@ -229,7 +230,8 @@ public class AgentManager {
         var local = agent.chooseAction();
         String fallback = local.targetSeat() == null ? "self" : "toast_" + local.targetSeat();
         var choice = models.decide(agent.decisionState(), "选择这杯酒的行动。利用已知杯底和对账证据。", labels, fallback);
-        scheduleTurnCommand(room, turn, thinkingDelay(), () -> {
+        // Local choices are already available on bridge failure. Preserve normal legacy pacing.
+        scheduleTurnCommand(room, turn, brain.enabled() && choice.isDone() ? 0 : thinkingDelay(), () -> {
             String id = choice.getNow(fallback);
             if (id.startsWith("double_")) dispatch(agent, ClientEvent.USE_ITEM, new UseItemPayload(ItemType.DOUBLE, null, null));
             if (dispatch(agent, ClientEvent.PLAYER_ACTION, actions.get(id))) {
@@ -248,6 +250,7 @@ public class AgentManager {
         models.narrate("给虚构的酒客配一句俏皮的舞台旁白。", Map.of("seatId",seat,"action",action), fallback)
                 .thenAccept(line -> {
                     synchronized (room) {
+                        if (room.getState() == GameState.GAME_OVER) return;
                         room.narrateHighlight(candidate, line);
                         publishThought(room, seat, line);
                     }

@@ -217,6 +217,8 @@ export class MockTransport implements Transport {
   }
 
   connect(roomId: string, token: string) {
+    this.close()
+    this.remoteSeats.clear()
     this.roomId = roomId
     this.role = token.startsWith('s_') ? 'screen' : 'player'
     this.userSeat = this.role === 'player' ? Number(token.split('_').pop() ?? 0) : -1
@@ -1252,7 +1254,7 @@ export class RawWSTransport implements Transport {
   private backoff = 1000
   private pingTimer: number | null = null
   private reconnectTimer: number | null = null
-  private queue: ClientEvent[] = []
+  private snapshotTimer: number | null = null
 
   constructor(private url: string) {}
 
@@ -1261,63 +1263,75 @@ export class RawWSTransport implements Transport {
   }
 
   connect(roomId: string, token: string) {
+    this.close()
+    this.backoff = 1000
     this.roomId = roomId
     this.token = token
     this.open()
   }
 
   close() {
-    this.cleanup()
-    if (this.reconnectTimer !== null) {
-      clearTimeout(this.reconnectTimer)
-      this.reconnectTimer = null
+    const ws = this.ws
+    this.ws = null
+    ws?.close()
+    if (this.pingTimer !== null) clearInterval(this.pingTimer)
+    if (this.snapshotTimer !== null) clearTimeout(this.snapshotTimer)
+    if (this.reconnectTimer !== null) clearTimeout(this.reconnectTimer)
+    this.snapshotTimer = this.pingTimer = this.reconnectTimer = null
+  }
+
+  private disconnected(code: number) {
+    this.close()
+    this.h?.onClose(code)
+    if (code === 4001 || code === 4002 || code === 4003) return
+    this.reconnectTimer = window.setTimeout(() => {
+      this.backoff = Math.min(this.backoff * 2, 8000)
+      this.open()
+    }, this.backoff)
+  }
+
+  private awaitSnapshot() {
+    if (this.snapshotTimer === null) {
+      this.snapshotTimer = window.setTimeout(() => this.disconnected(1006), 5000)
     }
-    this.ws?.close()
   }
 
   private open() {
-    const ws = new WebSocket(`${this.url}?roomId=${this.roomId}&token=${this.token}`)
+    const query = new URLSearchParams({ roomId: this.roomId, token: this.token })
+    const ws = new WebSocket(`${this.url}?${query}`)
     this.ws = ws
+    this.lastSeq = 0
+    this.awaitSnapshot()
+    let lastFrame = Date.now()
     ws.onopen = () => {
-      this.backoff = 1000
-      this.flushQueue()
+      if (ws !== this.ws) return
       this.pingTimer = window.setInterval(() => {
-        if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ event: 'ping' }))
-      }, 15000)
+        if (Date.now() - lastFrame > 20000) this.disconnected(1006)
+        else if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ event: 'ping' }))
+      }, 10000)
     }
     ws.onmessage = (e) => {
+      if (ws !== this.ws) return
+      let env: ServerEnvelope
       try {
-        const env = JSON.parse(String(e.data)) as ServerEnvelope
-        if (env.serverTime) this.h?.onServerTime(env.serverTime)
-        if (typeof env.seq === 'number') {
-          if (this.lastSeq > 0 && env.seq > this.lastSeq + 1) {
-            this.send({ event: 'sync_request', payload: {} })
-          }
-          this.lastSeq = env.seq
-        }
-        this.dispatch(env)
+        env = JSON.parse(String(e.data))
       } catch {
-        /* 非 JSON 心跳忽略 */
+        return // 非 JSON 心跳
       }
+      lastFrame = Date.now()
+      if (env.serverTime) this.h?.onServerTime(env.serverTime)
+      if (env.event === 'room_snapshot') {
+        if (this.snapshotTimer !== null) clearTimeout(this.snapshotTimer)
+        this.snapshotTimer = null
+        this.backoff = 1000
+      } else if (this.lastSeq && env.seq && env.seq > this.lastSeq + 1) {
+        this.send({ event: 'sync_request', payload: {} })
+      }
+      if (typeof env.seq === 'number') this.lastSeq = env.seq
+      this.dispatch(env)
     }
     ws.onclose = (e) => {
-      this.cleanup()
-      if (e.code === 4001) {
-        this.h?.onClose(4001)
-        return
-      }
-      if (e.code === 4002) {
-        this.h?.onClose(4002)
-        return
-      }
-      if (e.code === 4003) {
-        this.h?.onClose(4003)
-        return
-      }
-      this.reconnectTimer = window.setTimeout(() => {
-        this.backoff = Math.min(this.backoff * 2, 8000)
-        this.open()
-      }, this.backoff)
+      if (ws === this.ws) this.disconnected(e.code)
     }
   }
 
@@ -1348,26 +1362,10 @@ export class RawWSTransport implements Transport {
   }
 
   send(ev: ClientEvent) {
+    // 新快照到达前，旧回合的操作不能排队重放。
+    if (this.ws?.readyState !== WebSocket.OPEN || this.snapshotTimer !== null) return
+    if (ev.event === 'sync_request') this.awaitSnapshot()
     const env: ClientEnvelope = { ...ev, reqId: `c-${++this.reqSeq}` }
-    if (this.ws?.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify(env))
-    } else {
-      this.queue.push(ev)
-    }
-  }
-
-  private flushQueue() {
-    while (this.queue.length && this.ws?.readyState === WebSocket.OPEN) {
-      const ev = this.queue.shift()!
-      const env: ClientEnvelope = { ...ev, reqId: `c-${++this.reqSeq}` }
-      this.ws.send(JSON.stringify(env))
-    }
-  }
-
-  private cleanup() {
-    if (this.pingTimer !== null) {
-      clearInterval(this.pingTimer)
-      this.pingTimer = null
-    }
+    this.ws.send(JSON.stringify(env))
   }
 }

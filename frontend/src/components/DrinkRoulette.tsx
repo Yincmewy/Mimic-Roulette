@@ -13,7 +13,7 @@ export default function DrinkRoulette({ showQueue = false }: { showQueue?: boole
 
   const drunk = drinks.total - drinks.remaining
   const cups = Array.from({ length: drinks.total }, (_, i) => {
-    const kind = queue?.[i]
+    const kind = showQueue ? queue?.[i - drunk] : undefined
     return { drunk: i < drunk, kind }
   })
 
@@ -43,7 +43,7 @@ export default function DrinkRoulette({ showQueue = false }: { showQueue?: boole
               key={i}
               disabled={c.drunk || !swappable}
               onClick={() => {
-                if (swappable) useItem('swap', undefined, i)
+                if (swappable) useItem('swap', undefined, i - drunk)
               }}
               className="transition-transform active:scale-90"
               style={{

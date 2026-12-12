@@ -64,13 +64,13 @@ export default function LobbyPage() {
   const snapshot = useGame((s) => s.snapshot)
   const hostConfig = useGame((s) => s.hostConfig)
   const hostStart = useGame((s) => s.hostStart)
-  const [aiCount, setAiCount] = useState(2)
 
   const isScreen = role === 'screen'
   const lobby = snapshot?.lobby
   const joinUrl = `${location.origin}/join/${roomId}`
   const humanJoined = lobby?.humanJoined ?? 0
   const humanSlots = lobby?.humanSlots ?? 2
+  const aiCount = 4 - humanSlots
 
   return (
     <div className={`h-full flex flex-col px-6 py-5 max-w-md mx-auto ${isScreen ? 'overflow-y-auto' : ''}`}>
@@ -146,22 +146,16 @@ export default function LobbyPage() {
               <div className="flex items-center gap-3">
                 <button
                   className="btn btn-ghost w-9 h-9"
-                  onClick={() => {
-                    const n = Math.max(1, aiCount - 1)
-                    setAiCount(n)
-                    hostConfig(n)
-                  }}
+                  disabled={aiCount === 1}
+                  onClick={() => hostConfig(aiCount - 1)}
                 >
                   −
                 </button>
                 <span className="text-lg font-bold tabular-nums w-6 text-center">{aiCount}</span>
                 <button
                   className="btn btn-ghost w-9 h-9"
-                  onClick={() => {
-                    const n = Math.min(2, aiCount + 1)
-                    setAiCount(n)
-                    hostConfig(n)
-                  }}
+                  disabled={aiCount === 2 || humanJoined > 2}
+                  onClick={() => hostConfig(aiCount + 1)}
                 >
                   +
                 </button>

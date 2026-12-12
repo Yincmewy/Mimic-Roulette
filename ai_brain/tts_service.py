@@ -17,6 +17,7 @@ from .schemas import TtsInput, TtsOutput
 load_dotenv(Path(__file__).with_name(".env"))
 AUDIO_DIR = Path(__file__).parent / "static" / "audio"
 _pending: dict[Path, asyncio.Task] = {}
+MAX_PENDING_SYNTHESIS = 4
 logger = logging.getLogger(__name__)
 
 
@@ -80,6 +81,10 @@ async def synthesize_audio(data: TtsInput, *, timeout: float) -> TtsOutput:
     if not cached:
         task = _pending.get(path)
         if task is None:
+            # Timed-out callers cannot interrupt a running SDK thread. Keep its slot
+            # until completion and skip new clips instead of queuing expired speech.
+            if len(_pending) >= MAX_PENDING_SYNTHESIS:
+                return TtsOutput()
             task = asyncio.create_task(asyncio.to_thread(_render, path, voice, data, round(timeout * 1000)))
             _pending[path] = task
             task.add_done_callback(lambda _: _pending.pop(path, None))

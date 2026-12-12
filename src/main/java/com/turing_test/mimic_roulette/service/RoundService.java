@@ -267,7 +267,8 @@ public class RoundService {
         List<GameOverPayload.FinalSeat> seats = room.getSeats().stream().map(seat -> new GameOverPayload.FinalSeat(
                 seat.getSeatId(), seat.getNickname(), seat.getCamp(), seat.isAlive(), seat.getHp())).toList();
         stateChanged(room);
-        broadcaster.broadcast(room, ServerEvent.GAME_OVER, new GameOverPayload(winner, reason, seats, highlights(room, accusation)));
+        room.setGameOver(new GameOverPayload(winner, reason, seats, highlights(room, accusation)));
+        broadcaster.broadcast(room, ServerEvent.GAME_OVER, room.getGameOver());
         rooms.resetBrain(room);
         broadcaster.snapshotToAll(room);
         scheduler.schedule(() -> rooms.dissolve(room), scheduler.getClock().instant().plusSeconds(600));

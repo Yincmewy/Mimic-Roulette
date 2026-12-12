@@ -27,7 +27,7 @@ const store: Record<string, string> = {}
   realSetInterval(fn, Math.min(ms ?? 0, 20))
 
 import { createRoom, joinRoom, randomNickname } from '../src/api'
-import { MockTransport } from '../src/net'
+import { MockTransport, RawWSTransport } from '../src/net'
 import type { Handlers } from '../src/net'
 import type { Snapshot } from '../src/types'
 
@@ -294,7 +294,72 @@ async function testCrossTab() {
   return synced && chatSynced && auditSynced && pViewOk && sViewOk && campsOk
 }
 
+// 故意晚投递旧连接的回调，覆盖断网、切房及主动离开三个边界。
+async function testSocketRecovery() {
+  const previous = globalThis.WebSocket
+  const scaledTimeout = globalThis.setTimeout
+  globalThis.setTimeout = (fn: () => void, ms: number) => realSetTimeout(fn, ms === 1000 ? 1 : ms)
+  const sockets: Socket[] = []
+  class Socket {
+    static OPEN = 1
+    readyState = 0
+    sent: string[] = []
+    onopen?: () => void
+    onclose?: (event: { code: number }) => void
+    onmessage?: (event: { data: string }) => void
+    constructor(public url: string) { sockets.push(this) }
+    send(data: string) { this.sent.push(JSON.parse(data).event) }
+    open() { this.readyState = 1; this.onopen?.() }
+    close() { this.readyState = 3 }
+    snapshot(roomId: string) {
+      this.onmessage?.({ data: JSON.stringify({ event: 'room_snapshot', payload: { roomId } }) })
+    }
+  }
+  globalThis.WebSocket = Socket
+  const client = new RawWSTransport('ws://localhost/ws')
+  const snapshots: string[] = []
+  const closed: number[] = []
+  client.setHandlers({ onSnapshot: s => snapshots.push(s.roomId), onClose: code => closed.push(code) } as Handlers)
+  const drink = () => client.send({ event: 'player_action', payload: { action: 'DRINK_SELF' } })
+  try {
+    client.connect('1234', 'first')
+    const old = sockets[0]
+    old.open()
+    old.snapshot('1234')
+    old.close()
+    old.onclose?.({ code: 1006 })
+    drink()
+    await new Promise(resolve => realSetTimeout(resolve, 25))
+    const restored = sockets[1]
+    if (!restored?.url.includes('token=first')) throw new Error('未使用原凭证重连')
+    restored.open()
+    drink()
+    if (restored.sent.includes('player_action')) throw new Error('重连收到新快照前重放了动作')
+    restored.snapshot('1234')
+    drink()
+    if (restored.sent.join() !== 'player_action') throw new Error('快照恢复后未能操作')
+    client.connect('5678', 'second')
+    sockets[2].open()
+    sockets[2].snapshot('5678')
+    restored.snapshot('1234')
+    restored.onclose?.({ code: 4001 })
+    if (restored.readyState !== 3 || snapshots.at(-1) !== '5678' || closed.includes(4001)) {
+      throw new Error('旧连接覆盖了新房间')
+    }
+    client.close()
+    sockets[2].onclose?.({ code: 1000 })
+    await new Promise(resolve => realSetTimeout(resolve, 25))
+    if (sockets.length !== 3) throw new Error('主动关闭触发了重连')
+    console.log('断线恢复、禁止过期动作重放、切房隔离、主动关闭 ✓')
+  } finally {
+    client.close()
+    globalThis.WebSocket = previous
+    globalThis.setTimeout = scaledTimeout
+  }
+}
+
 async function main() {
+  await testSocketRecovery()
   console.log('Mimic Tavern 自玩冒烟测试（协议 v1.0 扩展：预设短句 + 酒保对账，加速时钟）')
   const r1 = await testScreenFullGame()
   const r2 = await testPlayerFullGame()

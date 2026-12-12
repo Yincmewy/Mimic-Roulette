@@ -9,6 +9,12 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.http.HttpRequest;
+import java.time.Duration;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -58,6 +64,27 @@ class ModelGatewayTests {
     @Test void timeoutReturnsTheLocalChoice() throws Exception {
         server.createContext("/systemone", exchange -> {}); // connection stays open until the client deadline
         assertThat(vote()).isEqualTo("TRUST");
+    }
+
+    @Test void stalledBodyShedsLoadAndReleasesCapacityAfterDeadline() throws Exception {
+        CountDownLatch headers = new CountDownLatch(1);
+        server.createContext("/stall", exchange -> {
+            exchange.sendResponseHeaders(200, 256);
+            exchange.getResponseBody().write(1);
+            exchange.getResponseBody().flush();
+            headers.countDown();
+        });
+        String base = "http://127.0.0.1:" + server.getAddress().getPort();
+        ModelHttp transport = new ModelHttp(Duration.ofSeconds(1), 1);
+        var request = HttpRequest.newBuilder(URI.create(base + "/stall")).timeout(Duration.ofSeconds(1)).build();
+        var stalled = transport.send(request);
+        assertThat(headers.await(1, TimeUnit.SECONDS)).isTrue();
+        assertThat(transport.send(request)).hasFailedWithThrowableThat().isInstanceOf(RejectedExecutionException.class);
+        assertThat(stalled).failsWithin(2, TimeUnit.SECONDS).withThrowableOfType(java.util.concurrent.ExecutionException.class)
+                .withCauseInstanceOf(TimeoutException.class);
+        respond("/ready", "{}");
+        var ready = HttpRequest.newBuilder(URI.create(base + "/ready")).timeout(Duration.ofSeconds(1)).build();
+        assertThat(transport.send(ready).get(2, TimeUnit.SECONDS).statusCode()).isEqualTo(200);
     }
 
     @Test void narratorReadsOnlyThePublicLine() {

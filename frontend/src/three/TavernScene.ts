@@ -265,10 +265,11 @@ export class TavernScene {
 
     // 酒杯：剩余可见；大屏按透视着色，玩家只看剪影
     this.cups.forEach((cup, i) => {
-      const drunk = i < s.drinks.total - s.drinks.remaining
+      const offset = i - (s.drinks.total - s.drinks.remaining)
+      const drunk = offset < 0
       cup.group.visible = !drunk
-      if (queue && i < queue.length) {
-        const kind: DrinkResult = queue[i]
+      if (!drunk && queue && offset < queue.length) {
+        const kind: DrinkResult = queue[offset]
         cup.glow.color.set(kind === 'poison' ? C_RED : C_GREEN)
         cup.glow.emissive.set(kind === 'poison' ? C_RED : C_GREEN)
       } else {
@@ -276,7 +277,7 @@ export class TavernScene {
         cup.glow.emissive.set(C_GOLD)
       }
       // 当前杯微悬浮
-      const isCurrent = i === s.drinks.total - s.drinks.remaining
+      const isCurrent = offset === 0
       cup.group.position.y = isCurrent ? 0.06 : 0
       cup.group.scale.setScalar(isCurrent ? 1.18 : 1)
     })

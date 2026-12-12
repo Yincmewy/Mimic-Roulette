@@ -5,7 +5,9 @@ cd "$deploy_dir/.."
 lock_services
 
 ready() {
-    [[ $(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' --max-time 2 "$1") == 200 ]]
+    local status
+    status=$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' --max-time 2 "$1") &&
+        [[ "$status" == 200 ]]
 }
 
 ai_url=http://127.0.0.1:8001/tts/presets
@@ -60,9 +62,13 @@ start_service() {
 }
 
 # Both managed processes were absent before this invocation.
-trap 'stop_service java; stop_service ai_brain' EXIT
+trap 'stop_services' EXIT
 trap 'exit 1' INT TERM HUP
 start_service ai_brain "$ai_url" "$python" -m uvicorn ai_brain.main:app --host 127.0.0.1 --port 8001
 export AI_BRAIN_ENABLED="${AI_BRAIN_ENABLED:-true}" AI_BRAIN_BASE_URL="${AI_BRAIN_BASE_URL:-http://127.0.0.1:8001}"
 start_service java "$java_url" java -jar "${jars[0]}" --server.address=127.0.0.1 --server.port=8080
+if ! running ai_brain || ! ready "$ai_url"; then
+    echo 'AI brain became unavailable while Java was starting.' >&2
+    exit 1
+fi
 trap - EXIT

@@ -49,8 +49,14 @@ stop_service() {
     rm -f -- "$pid_dir/$name.pid"
 }
 
+stop_services() {
+    local failed=0
+    stop_service java || failed=1
+    stop_service ai_brain || failed=1
+    return "$failed"
+}
+
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
     lock_services
-    stop_service java
-    stop_service ai_brain
+    stop_services
 fi

@@ -6,6 +6,7 @@ import com.turing_test.mimic_roulette.protocol.ws.Audit;
 import com.turing_test.mimic_roulette.protocol.ws.server.AiThoughtPayload;
 import com.turing_test.mimic_roulette.protocol.ws.server.ActionResultPayload;
 import com.turing_test.mimic_roulette.protocol.ws.server.ChatBroadcastPayload;
+import com.turing_test.mimic_roulette.protocol.ws.server.GameOverPayload;
 import com.turing_test.mimic_roulette.protocol.ws.server.GameOverPayload.Highlight;
 import lombok.Getter;
 import lombok.Setter;
@@ -57,6 +58,7 @@ public class Room {
     public record HighlightCandidate(Highlight highlight, boolean isBluff, int dramaScore) {}
 
     private final List<HighlightCandidate> highlightCandidates = new ArrayList<>();
+    private GameOverPayload gameOver;
     private DecisionNote pendingHighlight;
     private String turnChat;
 

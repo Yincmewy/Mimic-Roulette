@@ -22,13 +22,13 @@ from .schemas import AgentInput, AgentOutput, ChatReactInput, ChatReactOutput, D
 load_dotenv(Path(__file__).with_name(".env"))
 _api_key = os.getenv("LLM_API_KEY", "").strip()
 _timeout = float(os.getenv("LLM_TIMEOUT", "2.5"))
-_model = os.environ["LLM_MODEL"] if _api_key else ""
+_model = os.getenv("LLM_MODEL", "").strip()
 _client = AsyncOpenAI(
     api_key=_api_key,
     base_url=os.getenv("LLM_BASE_URL") or "https://api.openai.com/v1",
     timeout=_timeout,
     max_retries=0,
-) if _api_key else None
+) if _api_key and _model else None
 _completions = _client.chat.completions if _client else None
 
 Response = TypeVar("Response", AgentOutput, ChatReactOutput, DealerCommentOutput)
@@ -126,7 +126,7 @@ async def _complete(
     response_type: type[Response], system: str, data: BaseModel, *, remaining: int | None = None,
 ) -> Response | None:
     if _client is None or _completions is None:
-        logger.info("fallback_reason=llm_key_missing")
+        logger.info("fallback_reason=%s", "llm_model_missing" if _api_key else "llm_key_missing")
         return None
     contract = _output_formats[response_type]
     if response_type is AgentOutput:
@@ -158,6 +158,7 @@ async def _complete(
         if not isinstance(content, str) or not content.strip():
             logger.info("fallback_reason=llm_empty_content")
             return None
+        content = re.sub(r"^\s*<think>.*?</think>", "", content, flags=re.I | re.S)
         fenced = re.fullmatch(r"\s*```(?:json)?\s*(.*?)\s*```\s*", content, re.I | re.S)
         raw = json.loads(fenced[1] if fenced else content)
         return response_type.model_validate(_sanitize(raw, response_type), context={"remaining": remaining})
@@ -167,6 +168,9 @@ async def _complete(
         errors = exc.errors(include_url=False, include_input=False)
         details = ", ".join(f"{'.'.join(map(str, e['loc'])) or 'action'}:{e['msg']}" for e in errors)
         logger.info("fallback_reason=validation %s", details)
+    except (ValueError, RecursionError) as exc:
+        # json.loads also rejects oversized integers and excessive nesting.
+        logger.info("fallback_reason=invalid_json %s", type(exc).__name__)
     except (TimeoutError, APIError) as exc:
         logger.info("fallback_reason=%s %s", type(exc).__name__, getattr(exc, "status_code", ""))
     return None
@@ -199,6 +203,9 @@ async def decide(data: AgentInput) -> AgentOutput:
         data, remaining=data.remaining,
     )
     if decision is None:
+        return rule_decision(data)
+    if not decision.inner_thought or (decision.action_type != "use_item" and not decision.chat_lines):
+        logger.info("fallback_reason=empty_turn_text")
         return rule_decision(data)
     if demo_ids:
         public = "".join(decision.chat_lines)
