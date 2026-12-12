@@ -19,11 +19,17 @@ export const mockRegistry: Record<
 let mockRoomCounter = 1000
 
 async function http<T>(path: string, init?: RequestInit): Promise<ApiResponse<T>> {
-  const res = await fetch(BASE + path, {
-    headers: { 'Content-Type': 'application/json' },
-    ...init,
-  })
-  return (await res.json()) as ApiResponse<T>
+  try {
+    const res = await fetch(BASE + path, {
+      headers: { 'Content-Type': 'application/json' },
+      ...init,
+    })
+    return await res.json() as ApiResponse<T>
+  } catch (error) {
+    // 断网或网关返回 HTML 时，让建房、抽签、入座按钮都能恢复。
+    if (!(error instanceof TypeError || error instanceof SyntaxError)) throw error
+    return { ok: false, error: { code: 'INTERNAL_ERROR', message: '连接失败，请稍后重试' } }
+  }
 }
 
 export async function createRoom(aiCount: number): Promise<ApiResponse<CreateRoomData>> {

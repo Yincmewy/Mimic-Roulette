@@ -10,7 +10,7 @@ const REASON_TEXT: Record<string, string> = {
 /** 结算复盘页：胜负 + 全员阵营 + AI 撒谎高光（公开聊天 vs 内心 OS 反差） */
 export default function ResultPage() {
   const gameOver = useGame((s) => s.gameOver)
-  const roomId = useGame((s) => s.roomId)
+  const leaveRoom = useGame((s) => s.leaveRoom)
 
   if (!gameOver) {
     return (
@@ -26,7 +26,7 @@ export default function ResultPage() {
   }
 
   return (
-    <div className="h-full flex flex-col items-center justify-center px-8 overflow-y-auto py-6">
+    <div className="h-full flex flex-col items-center justify-center-safe px-8 overflow-y-auto py-6">
       <div className="text-center mb-6">
         <div className="text-6xl mb-3">{gameOver.winner === 'human' ? '🎉' : '🤖'}</div>
         <h1 className="text-3xl font-black neon-flicker">
@@ -105,11 +105,9 @@ export default function ResultPage() {
 
       <button
         className="btn btn-primary px-8 py-3 text-[15px]"
-        onClick={() => {
-          location.hash = '#/join'
-        }}
+        onClick={leaveRoom}
       >
-        🍸 再来一局（房间 {roomId} 将解散）
+        🍸 再来一局
       </button>
     </div>
   )

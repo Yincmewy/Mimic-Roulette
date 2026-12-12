@@ -67,6 +67,8 @@ export function playBgm(kind?: 'lobby' | 'game') {
 }
 
 export function stopBgm() {
+  voiceSession++
+  finishVoice?.()
   bgm?.pause()
   bgm = undefined
   updateState(false)
@@ -79,10 +81,15 @@ type Presets = Partial<Record<PresetCategory, { url: string }[]>>
 const aiBase = import.meta.env.DEV ? '' : (import.meta.env.VITE_AI_BRAIN_URL ?? '').replace(/\/+$/, '')
 let presets: Promise<Presets> | undefined
 let voiceQueue = Promise.resolve()
+let voiceSession = 0
+let finishVoice: (() => void) | undefined
 
 async function loadPresets(): Promise<Presets> {
   const response = await fetch(`${aiBase}/tts/presets`, { signal: AbortSignal.timeout(5000) })
-  return response.ok ? (await response.json()).presets : {}
+  if (!response.ok) throw new Error('Preset manifest unavailable')
+  const manifest = await response.json()
+  if (!manifest?.presets) throw new Error('Invalid preset manifest')
+  return manifest.presets
 }
 
 async function playVoice(url: string) {
@@ -95,6 +102,7 @@ async function playVoice(url: string) {
         window.clearTimeout(timer)
         resolve()
       }
+      finishVoice = finish
       speech.onplaying = () => { if (bgm) bgm.volume = 0.15 }
       speech.onended = speech.onerror = finish
       void speech.play().catch((error: DOMException) => {
@@ -103,6 +111,7 @@ async function playVoice(url: string) {
       })
     })
   } finally {
+    finishVoice = undefined
     speech.onplaying = speech.onended = speech.onerror = null
     speech.pause()
     speech.removeAttribute('src')
@@ -112,10 +121,15 @@ async function playVoice(url: string) {
 }
 
 export function playPresetCategory(category: PresetCategory) {
+  const session = voiceSession
   voiceQueue = voiceQueue.then(async () => {
-    presets ??= loadPresets()
+    if (session !== voiceSession) return
+    presets ??= loadPresets().catch(error => {
+      presets = undefined // 服务恢复后，下一次播报重新取清单
+      throw error
+    })
     const clips = (await presets)[category]
-    if (clips?.length) await playVoice(clips[Math.floor(Math.random() * clips.length)].url)
+    if (session === voiceSession && clips?.length) await playVoice(clips[Math.floor(Math.random() * clips.length)].url)
   }).catch(() => { /* Optional voice channel may be offline. */ })
   return voiceQueue
 }

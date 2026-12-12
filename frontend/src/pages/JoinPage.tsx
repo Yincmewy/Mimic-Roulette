@@ -8,7 +8,7 @@ import type { NicknameTicket } from '../types'
 export default function JoinPage({ presetRoomId }: { presetRoomId?: string }) {
   const joinAsPlayer = useGame((s) => s.joinAsPlayer)
   const createRoomAsScreen = useGame((s) => s.createRoomAsScreen)
-  const busy = useGame((s) => s.busy)
+  const [busy, setBusy] = useState(false)
   const [mode, setMode] = useState<'player' | 'screen'>(presetRoomId ? 'player' : 'screen')
   const [roomId, setRoomId] = useState(presetRoomId ?? '')
   const [ticket, setTicket] = useState<NicknameTicket | null>(null)
@@ -49,10 +49,20 @@ export default function JoinPage({ presetRoomId }: { presetRoomId?: string }) {
     }
   }
 
+  const submit = async (action: () => Promise<void>) => {
+    if (busy) return
+    setBusy(true)
+    try {
+      await action()
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const startScreen = async () => {
     setErr('')
     const ok = await createRoomAsScreen(aiCount)
-    if (ok) location.hash = '#/screen'
+    if (ok) location.hash = '#/lobby'
     else setErr('开房失败')
   }
 
@@ -115,11 +125,11 @@ export default function JoinPage({ presetRoomId }: { presetRoomId?: string }) {
                 {aiCount === 2 ? '2 真人 + 2 AI · 开启酒保对账' : '3 真人 + 1 AI · 经典模式'}
               </div>
             </div>
-            <button className="btn btn-primary w-full py-3.5 text-base" onClick={startScreen} disabled={busy}>
+            <button className="btn btn-primary w-full py-3.5 text-base" onClick={() => void submit(startScreen)} disabled={busy}>
               🏮 开一间酒馆（生成二维码）
             </button>
             <div className="text-[10px] leading-relaxed text-center" style={{ color: 'var(--text-dim)' }}>
-              大屏/房主持有 screenKey，自动进入上帝视角<br />玩家手机扫码入座，无法观战（防作弊）
+              开房后展示入座码，开桌自动进入上帝视角<br />玩家手机扫码入座，无法观战（防作弊）
             </div>
           </div>
         ) : (
@@ -131,7 +141,11 @@ export default function JoinPage({ presetRoomId }: { presetRoomId?: string }) {
               <input
                 className="input text-center tracking-[0.5em] text-lg"
                 value={roomId}
-                onChange={(e) => setRoomId(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                disabled={busy || ticketLoading}
+                onChange={(e) => {
+                  setRoomId(e.target.value.replace(/\D/g, '').slice(0, 6))
+                  setTicket(null) // nameProof 与房号绑定
+                }}
                 inputMode="numeric"
                 placeholder="8848"
               />
@@ -146,14 +160,14 @@ export default function JoinPage({ presetRoomId }: { presetRoomId?: string }) {
                 </div>
                 <button
                   className="btn btn-ghost px-3 text-[12px] shrink-0"
-                  disabled={!roomId.trim() || ticketLoading}
+                  disabled={!roomId.trim() || ticketLoading || busy}
                   onClick={() => void rollTicket(roomId.trim())}
                 >
                   🎲 换一个
                 </button>
               </div>
             </div>
-            <button className="btn btn-primary w-full py-3.5 text-base" onClick={joinPlayer} disabled={busy}>
+            <button className="btn btn-primary w-full py-3.5 text-base" onClick={() => void submit(joinPlayer)} disabled={busy || ticketLoading}>
               🍸 入座开喝
             </button>
             <div className="text-[10px] leading-relaxed text-center" style={{ color: 'var(--text-dim)' }}>
